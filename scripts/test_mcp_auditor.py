@@ -635,6 +635,8 @@ class TestFetchStdio(StubCase):
             self.fetch("good")
             with self.assertRaises(TimeoutError):
                 self.fetch("hang", timeout=1)
+        # helper processes (the Windows tree-kill) also pass through Popen: keep the servers
+        procs = [p for p in procs if any("stub_server" in str(x) for x in p.args)]
         self.assertEqual(len(procs), 2)
         for p in procs:
             self.assertIsNotNone(p.poll(), "server process must not be left running")
