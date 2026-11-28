@@ -1,6 +1,6 @@
-# SkillSpector baseline for mcp-auditor (accepted findings in files that are NOT part of the
-# submitted skill: tests, commit-guard scaffolding, and the optional live module; see reasons).
-# The submitted static engine, rules, docs and assets scan with no baseline.
+# SkillSpector baseline for mcp-auditor (accepted findings: tests, commit-guard scaffolding and the live module, whose
+# findings are inherent to starting/contacting the server being audited; see reasons).
+# The static engine, rules, docs and assets scan with no baseline; the live module does not (see PR).
 # Evidence-bound: re-generate/re-review after changing the flagged code.
 # Use: skillspector scan . --baseline .skillspector-baseline.yaml
 version: 2
@@ -50,31 +50,31 @@ fingerprints:
 - hash: sha256:6eff64dee33d7b4c78608a73ab3833fa143e45132433145fea23664e14531e6c
   rule_id: AST4
   file: scripts/mcp_live.py
-  reason: 'The optional live module exists to start the MCP server the user chose to audit; started with an argv list, no shell, a minimal environment allow-list and a deadline, then always terminated (documented in the file header, README and SKILL.md)'
+  reason: 'The live module exists to start the MCP server the user chose to audit; started with an argv list, no shell, a minimal environment allow-list and a deadline, then always terminated (documented in the file header, README and SKILL.md)'
 - hash: sha256:c2fa4b3e1f8b4f05333cb52cbaeeadd51d3dc14f129c3e018efcf90c2236e8be
   rule_id: AST4
   file: scripts/mcp_live.py
-  reason: 'The optional live module exists to start the MCP server the user chose to audit; started with an argv list, no shell, a minimal environment allow-list and a deadline, then always terminated (documented in the file header, README and SKILL.md)'
+  reason: 'The live module exists to start the MCP server the user chose to audit; started with an argv list, no shell, a minimal environment allow-list and a deadline, then always terminated (documented in the file header, README and SKILL.md)'
 - hash: sha256:8c9d399a17a8df13a83db7c2c60ae6671b8bac500eb10800e92e5e4897fbf393
   rule_id: LP1
   file: scripts/mcp_live.py
-  reason: 'Optional live module, kept out of the static engine on purpose: it starts the server under audit, reads a small allow-listed set of environment variables, contacts http servers the user names and writes the user''s own baseline file; documented in the file header, README and SKILL.md'
+  reason: 'Live module, kept separate from the static engine on purpose: it starts the server under audit, reads a small allow-listed set of environment variables, contacts http servers the user names and writes the user''s own baseline file; documented in the file header, README and SKILL.md'
 - hash: sha256:e1eff0a05d69d7c875d4e026f2172870a74b912dcbceaf02eecda5ce51a559f6
   rule_id: LP1
   file: scripts/mcp_live.py
-  reason: 'Optional live module, kept out of the static engine on purpose: it starts the server under audit, reads a small allow-listed set of environment variables, contacts http servers the user names and writes the user''s own baseline file; documented in the file header, README and SKILL.md'
+  reason: 'Live module, kept separate from the static engine on purpose: it starts the server under audit, reads a small allow-listed set of environment variables, contacts http servers the user names and writes the user''s own baseline file; documented in the file header, README and SKILL.md'
 - hash: sha256:eccfb3b35e5b922223812cf5aab908a687a1df35a3fc7fc2940c622960dee96a
   rule_id: LP1
   file: scripts/mcp_live.py
-  reason: 'Optional live module, kept out of the static engine on purpose: it starts the server under audit, reads a small allow-listed set of environment variables, contacts http servers the user names and writes the user''s own baseline file; documented in the file header, README and SKILL.md'
+  reason: 'Live module, kept separate from the static engine on purpose: it starts the server under audit, reads a small allow-listed set of environment variables, contacts http servers the user names and writes the user''s own baseline file; documented in the file header, README and SKILL.md'
 - hash: sha256:7edb1c388807f903e44adb6fc56caa4e2aaa99423f7ae02452c3685333764e02
   rule_id: TT2
   file: scripts/mcp_live.py
-  reason: 'Optional live module writes only the auditor''s own rug-pull baseline (temp file in its own folder, then atomic replace, owner-only); documented in the file header, README and SKILL.md'
+  reason: 'Live module writes only the auditor''s own rug-pull baseline (temp file in its own folder, then atomic replace, owner-only); documented in the file header, README and SKILL.md'
 - hash: sha256:ef4ae069965c572c37c5c3ae406faca5fd0f1711423490a78f16040dade56b43
   rule_id: TT2
   file: scripts/mcp_live.py
-  reason: 'Optional live module writes only the auditor''s own rug-pull baseline (temp file in its own folder, then atomic replace, owner-only); documented in the file header, README and SKILL.md'
+  reason: 'Live module writes only the auditor''s own rug-pull baseline (temp file in its own folder, then atomic replace, owner-only); documented in the file header, README and SKILL.md'
 - hash: sha256:128e9cd9b197e2b869ec6f3727e3422045c6c32a06f5f06c83ca7fd58087eacd
   rule_id: AS2
   file: scripts/test_mcp_auditor.py
