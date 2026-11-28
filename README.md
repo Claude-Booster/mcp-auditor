@@ -40,7 +40,7 @@ It is honest about limits: a footer lists what a *static* audit can't see (indir
 mcp-auditor is a self-contained Claude Code **skill** — auto-discovered, **no configuration, no build step**. Clone it into your skills directory:
 
 ```bash
-git clone https://github.com/Claude-Booster/mcp-auditor.git ~/.claude/skills/mcp-auditor
+git clone https://github.com/ACME/mcp-auditor.git ~/.claude/skills/mcp-auditor
 ```
 
 The static engine is [`scripts/mcp_auditor.py`](scripts/mcp_auditor.py), with its detection rules in [`scripts/mcp_rules.json`](scripts/mcp_rules.json). Live audits use the separate, optional [`scripts/mcp_live.py`](scripts/mcp_live.py). The skill activates when you add or evaluate an MCP server or ask, for example, *"audit this MCP server"*, *"is this MCP server safe?"*, *"scan MCP tools"*, *"check for tool poisoning"* or *"audit tool descriptions"*. It does not apply to reviewing a server's code, auditing a whole plugin, or gating an untrusted repo's config (use plugin-auditor / config-guard for those).
