@@ -914,7 +914,9 @@ class TestFetchHttp(unittest.TestCase):
         t = threading.Thread(target=serve, daemon=True)
         t.start()
         self.addCleanup(raw_srv.close)
-        with self.assertRaises(RuntimeError):
+        # urllib may surface the bad status line as URLError (an OSError) or as our RuntimeError;
+        # both are handled by the callers - what must not happen is an uncaught HTTPException.
+        with self.assertRaises((RuntimeError, OSError)):
             mcp_live.fetch_http(f"http://127.0.0.1:{port}/mcp", timeout=5)
         t.join(timeout=5)
 
