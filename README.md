@@ -108,3 +108,7 @@ To *use* the skill you need nothing below. For changes, run the tests from the s
 ```bash
 python -I -m unittest discover -s scripts -v
 ```
+
+## License
+
+Released under the MIT License. See the [LICENSE](LICENSE) file.
