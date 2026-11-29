@@ -301,7 +301,9 @@ class TestFileModeAndSchema(StubCase):
         deep = self.td / "deep.json"
         deep.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
         res = mcp_auditor.mode_file(str(deep))
-        self.assertEqual(res[0]["status"], "errored")
+        # Older Pythons hit the recursion limit (reported as an error); newer ones parse it.
+        # Either way the run must finish with a report, not a crash.
+        self.assertIn(res[0]["status"], ("errored", "audited"))
 
     def test_deep_schema_nesting_is_reported_not_crashing(self):
         node = {"description": "leaf"}

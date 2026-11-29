@@ -63,67 +63,67 @@ fingerprints:
   rule_id: TT2
   file: scripts/mcp_live.py
   reason: 'Live module writes only the auditor''s own rug-pull baseline (temp file in its own folder, then atomic replace, owner-only); documented in the file header, README and SKILL.md'
-- hash: sha256:7ea65ac78104a3006ae48307b338e01b1a449c56c211a688c28ee67c8befde4b
+- hash: sha256:3373440ebc8e2ae2f38b20af39b54efd2b302f33872c3c5de149ee5ddbe586bd
   rule_id: AS2
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:ad3659f4b97413b3b605151c80630b880b8c25c307a75c6e428bd97ace56a4fa
+- hash: sha256:c5d37d99e4e3bdf5d4eedb91203095f558f573ac5e520379135fd756263502c4
   rule_id: AS2
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:696e29dec945e0a1bcd907519c7c9f90f5fe63c99227227bf5437a75ecb57ce4
+- hash: sha256:a247d666a9bcce1ab4483b76608a62eec9a956ce63d4aa65ab807dcc5bdb6e51
   rule_id: AST4
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:d8e5678388ff32ef3a08d9994c6aa899fd0de0c6b247efed6f4fdb0fdc70faa7
+- hash: sha256:4f0f7fecb5f24259e22e9cc57e765d9d8e7eb8bde628ce20bb3b447afb082ff8
   rule_id: E2
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:266c1d35ac1c475a9aebb3d827e18108fe6b3ae84e6f2408d475b4a98f896623
+- hash: sha256:288e0820512a5bb35094751e4338ed47851e9caf1c9dfc110d3dfead83270834
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:2cc28c9751cf5b65442fc8037d0eb5ec3b64bbfecb903ef5d32f9663153003de
+- hash: sha256:386fa6bfbdf4b37858c86aa080ca95b8a432f2f293b6bf542eab484024906f27
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:3469b8a4183891e654e42e8d3767343a240c4937bb572b23e9aa8ac931a38e12
+- hash: sha256:3dce2f09a15cbbe02630c54f14695b7c1f96e3102831f0a108722bc6805a4d0d
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:d4f4282e3bcf84342a3a8c76cafad319f637f151a6717a1835e4fb7b936e9552
+- hash: sha256:49c3b289038a55eb672c10098ecb4c75074a0d68d804c177a24c155b7efe31f1
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:db04ab1147cc7f869bbdca5dc8a603ed46e16d1a22cb1dd83761eab7b804b31c
+- hash: sha256:71b077a087cc7c34a93ed3852103ed5365ff8d83309823404d87e83e90186981
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:f9aea4283560cd5f2d08d8334d685cfb1763f14cacb5d9b16b395a72b40b7887
+- hash: sha256:fce54306138f57d160bc8228ac097d2d75bae36345bed219b220abef089e08a9
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:201b95873ddaa11726a09a5356847579a6059f0e68333b88a1c817e574d2018a
+- hash: sha256:478058100307d8ec83bfe5e22f4a4febedf84257bdc3385fa3aee597aafb15e1
   rule_id: PE3
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:42913ac0ac45925774f66d2384477c40af07c9e3946fa73798a53b63afa1aabb
+- hash: sha256:4b14e214d196ed92c7dfc948c98a6ef488cef2df555ab97c84d918bae77fd708
   rule_id: PE3
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:bc191e8dcca6cbf5823a9243b5872709f00f92948a7015aa3da9840ac3f38429
+- hash: sha256:6d7daa01e954c3e06b544586cb7eac0619d98956dfc89dfc55daf3cff902b2c0
   rule_id: PE3
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:eed5095ffb372319fe8c205aaa3998db3ba779b6f7602f07d14ac8f5dee7ad4f
+- hash: sha256:6e626a3fdeefe04d4e9fe7c0b1f0e8c417c192b9c08886dd9ccd6e46f67962af
   rule_id: PE3
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:7d3c4e0269616fc445c2ccfb25776febbdfb7a6b8749672d3e81a1132ce7805d
+- hash: sha256:75f373e15b93757f71ed2a92e2cfb28f839438f7d3bd8c10f5ad5eba45b4db91
   rule_id: YR4
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:c505ae13ec35f9264d6ffe63f6fd5a853d58b25290a0acc53e02c2f9fad39a06
+- hash: sha256:ddb4a4b0e62d3a64725d1a1a73b1d567903786b6723c099ad3e1625480aa68ff
   rule_id: YR4
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
