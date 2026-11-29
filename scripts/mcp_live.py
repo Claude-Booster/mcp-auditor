@@ -90,7 +90,9 @@ class BaselineError(RuntimeError):
 
 
 def _empty_raw():
-    return {"tools": [], "resources": [], "resourceTemplates": [], "prompts": []}
+    # "_incomplete" lists [method, reason] for optional lists that could not be read
+    return {"tools": [], "resources": [], "resourceTemplates": [], "prompts": [],
+            "_incomplete": []}
 
 
 # --------------------------------------------------------------------------- #
@@ -122,7 +124,7 @@ def validate_argv(args):
     if exe is None:
         raise RuntimeError(f"server executable not found: {argv[0]}")
     if exe.lower().endswith((".cmd", ".bat")) and any(
-            c in a for a in argv[1:] for c in '&|<>^"%\r\n'):
+            c in a for a in argv[1:] for c in '&|<>^"%!()\r\n'):
         raise RuntimeError("refusing arguments with cmd.exe metacharacters for a .cmd/.bat launcher")
     return [exe] + argv[1:]
 
@@ -199,7 +201,7 @@ def _kill_tree_windows(pid):
                        stderr=subprocess.DEVNULL, timeout=10, check=False)
 
 
-def _terminate(proc):
+def _terminate(proc, reader=None):
     _close_quietly(proc.stdin)
     if os.name == "nt":
         _kill_tree_windows(proc.pid)
@@ -220,8 +222,12 @@ def _terminate(proc):
         import signal
         with contextlib.suppress(OSError):
             os.killpg(proc.pid, signal.SIGKILL)
-    # proc.stdout is NOT closed here: the reader thread holds it and a surviving
-    # grandchild could block close(); the daemon reader ends when the pipe does.
+    # proc.stdout is closed only once the reader thread has ended: closing it while
+    # the reader holds it could block behind a surviving grandchild.
+    if reader is not None:
+        reader.join(2)
+        if not reader.is_alive():
+            _close_quietly(proc.stdout)
 
 
 def fetch_stdio(args, timeout=DEFAULT_TIMEOUT, env=None):
@@ -263,7 +269,8 @@ def fetch_stdio(args, timeout=DEFAULT_TIMEOUT, env=None):
         except (OSError, ValueError):
             q.put(("eof", None))
 
-    threading.Thread(target=reader, daemon=True).start()
+    reader_thread = threading.Thread(target=reader, daemon=True)
+    reader_thread.start()
     deadline = time.monotonic() + timeout
     next_id = [1]
 
@@ -319,13 +326,17 @@ def fetch_stdio(args, timeout=DEFAULT_TIMEOUT, env=None):
                     lambda params, m=method, b=budget: request(m, params, b), result_key)
             except RefusedError:
                 raise
-            except (TimeoutError, RuntimeError):
+            except TimeoutError:
                 if critical:
                     raise
-                continue  # optional capability absent / slow - skip
+                raw["_incomplete"].append([method, "timed out"])   # slow, not absent: say so
+            except RuntimeError:
+                if critical:
+                    raise
+                continue  # optional capability absent - skip
         return raw
     finally:
-        _terminate(proc)
+        _terminate(proc, reader_thread)
 
 
 # --------------------------------------------------------------------------- #
@@ -381,6 +392,26 @@ def _parse_jsonrpc_body(body, content_type, want):
     return msg
 
 
+def _with_deadline(fn, deadline):
+    """Run fn in a daemon thread and give up at the deadline (TimeoutError)."""
+    box = {}
+
+    def run():
+        try:
+            box["value"] = fn()
+        except (OSError, RuntimeError, ValueError, RecursionError) as e:
+            box["error"] = e
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(max(0.0, deadline - time.monotonic()))
+    if worker.is_alive():
+        raise TimeoutError("timed out contacting the server (overall deadline)")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
 def fetch_http(url, timeout=DEFAULT_TIMEOUT):
     """HTTP JSON-RPC: initialize + list methods. Sends no credentials.
 
@@ -395,7 +426,7 @@ def fetch_http(url, timeout=DEFAULT_TIMEOUT):
                "Accept": "application/json, text/event-stream"}
     state = {"session": None, "id": 1}
 
-    def post(obj, want=None):
+    def post_once(obj, want):
         h = dict(headers)
         if state["session"]:
             h["Mcp-Session-Id"] = state["session"]
@@ -423,6 +454,10 @@ def fetch_http(url, timeout=DEFAULT_TIMEOUT):
                 state["session"] = sid
             return _parse_jsonrpc_body(body, resp.headers.get("Content-Type", ""), want)
 
+    def post(obj, want=None):
+        # Hard overall deadline: a server that drips headers or bytes is abandoned.
+        return _with_deadline(lambda: post_once(obj, want), deadline)
+
     init = post(INIT_MSG, want=1)
     if "error" in init:
         raise RuntimeError("server rejected the initialize request")
@@ -442,42 +477,14 @@ def fetch_http(url, timeout=DEFAULT_TIMEOUT):
             raw[store_key] = _collect_pages(lambda params, m=method: request(m, params), result_key)
         except RefusedError:
             raise
-        except RuntimeError:
+        except TimeoutError:
             if method == "tools/list":
                 raise
-        except (OSError, ValueError, TimeoutError):
+            raw["_incomplete"].append([method, "timed out"])
+        except (RuntimeError, OSError, ValueError):
             if method == "tools/list":
                 raise
     return raw
-
-
-# --------------------------------------------------------------------------- #
-# User-level server list (only on explicit request)
-# --------------------------------------------------------------------------- #
-
-def read_user_servers(cwd=None):
-    """Return {source_label: mcpServers_mapping} from the user-level Claude config.
-
-    Reads only the mcpServers keys (global and for the current project).
-    """
-    out = {}
-    path = Path.home() / ".claude.json"
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return out
-    if not isinstance(data, dict):
-        return out
-    if isinstance(data.get("mcpServers"), dict):
-        out["~/.claude.json"] = data["mcpServers"]
-    projects = data.get("projects")
-    here = str(cwd or Path.cwd())
-    if isinstance(projects, dict) and isinstance(projects.get(here), dict):
-        mapping = projects[here].get("mcpServers")
-        if isinstance(mapping, dict):
-            out[f"~/.claude.json projects[{here}]"] = mapping
-    return out
 
 
 # --------------------------------------------------------------------------- #

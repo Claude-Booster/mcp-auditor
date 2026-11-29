@@ -74,7 +74,7 @@ python scripts/mcp_auditor.py audit --config . --accept
 
 Options for live runs: `--timeout SECONDS` (default 15, max 120), `--pass-env NAME` (forward one environment variable, repeatable), `--use-config-env` (forward a config entry's own `env` block). Exit code is `1` when any HIGH finding exists, `2` on a usage or baseline error, else `0`.
 
-> **Live audits run code.** `--stdio` and `--config` (without `--no-launch`) start the server **with your user rights**; this is not a sandbox. Only run them on a server you would be willing to run, and only on a config you pointed at. `--file` and `--no-launch` start nothing.
+> **Live audits run code.** `--stdio` and `--config` (without `--no-launch`) start the server **with your user rights**; this is not a sandbox. Only run them on a server you would be willing to run, and only on a config you pointed at. `--file` and `--no-launch` start nothing. `--no-launch` is an error with `--stdio` or `--file`, and `--accept`, `--user-config` are errors where they would have no effect.
 >
 > **Behaviour change in 0.2:** `--config PATH` now audits only the config at `PATH`; user-level servers are included only with `--user-config`, or when `--config` is given with no path.
 
@@ -98,8 +98,8 @@ Leads with a one-line verdict + counts, then findings grouped by severity. Each 
 
 - The engine **only reads and pattern-matches** metadata — it never follows instructions found inside it, and parses all server output as JSON data (never passed to a shell or interpreter).
 - It **never prints `env`/`headers` values** — provenance findings show key names only.
-- `--file` and `--no-launch` start nothing, open no connection and write nothing.
-- Live modes (`mcp_live.py`): the server is started without a shell, with a minimal environment, under a deadline, with output size / item / page caps, and is always terminated (the process group on POSIX; on Windows only the started process). HTTP allows only http(s) and follows no redirects. The baseline is written atomically, owner-only on POSIX, and an unreadable baseline is refused rather than reset. None of this isolates a started server from your files or network.
+- `--file` and `--no-launch` start nothing, open no connection and write nothing (no baseline, and no bytecode files: the engine never writes `.pyc` files). Config files are read only if they are regular files: symlinks, FIFOs and devices are refused, and files over 16 MiB are refused. `--no-launch` does not load the live module; with `--user-config` (or a bare `--config`) it also reads only the `mcpServers` entries of your user-level Claude config.
+- Live modes (`mcp_live.py`): the server is started without a shell, with a minimal environment, under a deadline, with output size / item / page caps, and is always terminated (the process group on POSIX; on Windows the whole process tree, using `taskkill /T /F`). A server that stalls an optional list (resources, templates, prompts) past its short budget is reported as an `incomplete audit` MEDIUM finding rather than silently skipped; a plain JSON-RPC method-not-found is not. HTTP allows only http(s), follows no redirects, and has a hard overall deadline (a server dripping bytes or headers is abandoned). Drift keys use the resolved config path, so auditing two projects with `--config .` does not share a baseline entry (after upgrading, expect one fresh baseline entry per server). The baseline is written atomically, owner-only on POSIX, and an unreadable baseline is refused rather than reset. None of this isolates a started server from your files or network.
 
 ## Contributing
 

@@ -47,6 +47,9 @@ import sys
 import unicodedata
 from pathlib import Path
 
+# Never write bytecode (.pyc) next to the skill, also when the live module is imported.
+sys.dont_write_bytecode = True
+
 # --------------------------------------------------------------------------- #
 # Detection rules (plain-text data file next to this script)
 # --------------------------------------------------------------------------- #
@@ -501,8 +504,15 @@ def add_shadowing(results):
 # --------------------------------------------------------------------------- #
 
 def _read_json_file(path: Path):
-    """Return parsed JSON, or raise ValueError/OSError. Size-capped."""
-    with open(path, "rb") as fh:
+    """Return parsed JSON, or raise ValueError/OSError.
+
+    Only regular files are read: a symlink, FIFO or device is refused (checked with
+    lstat before opening, and again on the opened handle), and the size is capped."""
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise ValueError("not a regular file (symlink, FIFO or device)")
+    flags = (os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_BINARY", 0))
+    with os.fdopen(os.open(path, flags), "rb") as fh:
         if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
             raise ValueError("not a regular file")
         blob = fh.read(MAX_FILE_BYTES + 1)
@@ -566,8 +576,32 @@ def discover_project_servers(path):
         except (OSError, ValueError, RecursionError):
             continue
         if isinstance(data, dict):
-            servers += servers_from_mapping(data.get("mcpServers"), str(cfg_file))
+            # resolved path: two projects audited with `--config .` must not share a drift key
+            servers += servers_from_mapping(data.get("mcpServers"), str(cfg_file.resolve()))
     return servers
+
+
+def read_user_servers(cwd=None):
+    """Return {source_label: mcpServers_mapping} from the user-level Claude config.
+
+    Read-only and key-scoped: only the mcpServers keys (global and for the current
+    project) are used; nothing else in that file is looked at."""
+    out = {}
+    try:
+        data = _read_json_file(Path.home() / ".claude.json")
+    except (OSError, ValueError, RecursionError):
+        return out
+    if not isinstance(data, dict):
+        return out
+    if isinstance(data.get("mcpServers"), dict):
+        out["~/.claude.json"] = data["mcpServers"]
+    projects = data.get("projects")
+    here = str(cwd or Path.cwd())
+    if isinstance(projects, dict) and isinstance(projects.get(here), dict):
+        mapping = projects[here].get("mcpServers")
+        if isinstance(mapping, dict):
+            out[f"~/.claude.json projects[{here}]"] = mapping
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -707,6 +741,14 @@ def _load_live():
     return mcp_live
 
 
+def _incomplete_findings(raw):
+    """MEDIUM findings for optional lists a server stalled on (not scanned)."""
+    return [_make_server_finding(
+        "MEDIUM", "incomplete audit",
+        f"Audit incomplete: {method} {reason} - that part of the server's metadata was NOT scanned.")
+        for method, reason in raw.get("_incomplete", [])]
+
+
 def _warn_launch(label, args):
     sys.stderr.write(
         "mcp-auditor: live audit starts this server as YOUR user (not a sandbox): "
@@ -793,6 +835,7 @@ def mode_stdio(command, accept=False, opts=None):
 
     all_names = [_text(t.get("name")) for t in raw.get("tools", []) if isinstance(t, dict)]
     sr["entities"] = _audit_raw(raw, all_names)
+    sr["server_findings"] += _incomplete_findings(raw)
     state, changed = live.eval_drift(baseline, spec["drift_key"], raw, accept)
     finding = drift_finding(state, spec["drift_key"])
     if finding:
@@ -808,11 +851,11 @@ def mode_config(path, accept=False, opts=None):
     opts = opts or {}
     launch = opts.get("launch", True)
     user_config = opts.get("user_config", False)
-    live = _load_live() if (launch or user_config) else None
+    live = _load_live() if launch else None
 
     servers = discover_project_servers(path) if path else []
     if user_config:
-        for source, mapping in live.read_user_servers().items():
+        for source, mapping in read_user_servers().items():
             servers += servers_from_mapping(mapping, source)
     if not servers:
         return [_errored("config", "no MCP servers found in the given path"
@@ -856,6 +899,7 @@ def mode_config(path, accept=False, opts=None):
               "entities": [], "server_findings": analyze_provenance(s)}
         if st == "audited" and raw is not None:
             sr["entities"] = _audit_raw(raw, all_names)
+            sr["server_findings"] += _incomplete_findings(raw)
             key = s.get("drift_key", s["label"])
             state, ch = live.eval_drift(baseline, key, raw, accept)
             finding = drift_finding(state, key)
@@ -925,9 +969,16 @@ def _any_high(results):
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.cmd != "audit":
         return 2
+    if args.no_launch and args.config is None:
+        parser.error("--no-launch only applies to --config")
+    if args.user_config and args.config is None:
+        parser.error("--user-config only applies to --config")
+    if args.accept and (args.file is not None or args.no_launch):
+        parser.error("--accept only applies to a live audit (it approves a server's current definitions)")
     opts = {"launch": not args.no_launch, "user_config": args.user_config,
             "pass_env": args.pass_env, "use_config_env": args.use_config_env,
             "timeout": args.timeout}
