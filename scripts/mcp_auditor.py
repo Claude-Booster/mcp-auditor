@@ -536,7 +536,13 @@ def _config_files(root: Path):
     return found
 
 
-def servers_from_mapping(mapping, source):
+def _refusal_detail(exc):
+    if isinstance(exc, ValueError) and str(exc).startswith("not a regular file"):
+        return "refused (symlink, FIFO or device) - not read"
+    return f"could not read config: {type(exc).__name__}: {exc}"[:200]
+
+
+def servers_from_mapping(mapping, source, legacy_source=None):
     """Build server launch specs from an mcpServers mapping.
 
     env/header KEY NAMES go in the spec for reporting; env VALUES are kept
@@ -553,6 +559,8 @@ def servers_from_mapping(mapping, source):
         headers = cfg.get("headers") if isinstance(cfg.get("headers"), dict) else {}
         spec = {"label": f"{name} ({source})", "env_keys": list(env.keys()),
                 "header_keys": list(headers.keys()), "drift_key": f"{source}:{name}",
+                "legacy_drift_keys": ([f"{legacy_source}:{name}"]
+                                      if legacy_source and legacy_source != source else []),
                 "config_env": {k: v for k, v in env.items() if isinstance(v, str)}}
         cmd_args = cfg.get("args") if isinstance(cfg.get("args"), list) else []
         if cfg.get("command"):
@@ -567,29 +575,43 @@ def servers_from_mapping(mapping, source):
     return specs
 
 
-def discover_project_servers(path):
-    """Server specs from the config file(s) at PATH (a file, or a folder searched)."""
+def discover_project_servers(path, refused=None):
+    """Server specs from the config file(s) at PATH (a file, or a folder searched).
+
+    Config files that cannot be read (symlink / FIFO / device, unreadable, malformed)
+    are appended to REFUSED as (file, reason) when a list is given, so they are
+    reported rather than silently skipped."""
     servers = []
     for cfg_file in _config_files(Path(path)):
         try:
             data = _read_json_file(cfg_file)
-        except (OSError, ValueError, RecursionError):
+        except (OSError, ValueError, RecursionError) as e:
+            if refused is not None:
+                refused.append((str(cfg_file), _refusal_detail(e)))
             continue
         if isinstance(data, dict):
-            # resolved path: two projects audited with `--config .` must not share a drift key
-            servers += servers_from_mapping(data.get("mcpServers"), str(cfg_file.resolve()))
+            # resolved path: two projects audited with `--config .` must not share a drift key;
+            # the unresolved spelling is kept so older baseline entries can be migrated
+            servers += servers_from_mapping(data.get("mcpServers"), str(cfg_file.resolve()),
+                                            legacy_source=str(cfg_file))
     return servers
 
 
-def read_user_servers(cwd=None):
+def read_user_servers(cwd=None, refused=None):
     """Return {source_label: mcpServers_mapping} from the user-level Claude config.
 
     Read-only and key-scoped: only the mcpServers keys (global and for the current
-    project) are used; nothing else in that file is looked at."""
+    project) are used; nothing else in that file is looked at. A file that exists but
+    cannot be read (symlink / special file, unreadable, malformed) is appended to
+    REFUSED as (label, reason); a missing file is normal and not reported."""
     out = {}
     try:
         data = _read_json_file(Path.home() / ".claude.json")
-    except (OSError, ValueError, RecursionError):
+    except FileNotFoundError:
+        return out
+    except (OSError, ValueError, RecursionError) as e:
+        if refused is not None:
+            refused.append(("~/.claude.json", _refusal_detail(e)))
         return out
     if not isinstance(data, dict):
         return out
@@ -853,16 +875,18 @@ def mode_config(path, accept=False, opts=None):
     user_config = opts.get("user_config", False)
     live = _load_live() if launch else None
 
-    servers = discover_project_servers(path) if path else []
+    refused = []
+    servers = discover_project_servers(path, refused) if path else []
     if user_config:
-        for source, mapping in read_user_servers().items():
+        for source, mapping in read_user_servers(refused=refused).items():
             servers += servers_from_mapping(mapping, source)
+    refused_results = [_errored(f"config file {label}", detail) for label, detail in refused]
     if not servers:
         return [_errored("config", "no MCP servers found in the given path"
-                         + (" or the user-level config" if user_config else ""))]
+                         + (" or the user-level config" if user_config else ""))] + refused_results
     if len(servers) > MAX_SERVERS:
         return [_errored("config", f"{len(servers)} servers found; refusing to launch more "
-                                   f"than {MAX_SERVERS} in one run - narrow the path")]
+                                   f"than {MAX_SERVERS} in one run - narrow the path")] + refused_results
 
     timeout, pass_env = _live_options(opts, live) if live else (None, [])
     baseline = live.load_baseline() if live and launch else {}   # fail fast, before starting anything
@@ -901,13 +925,15 @@ def mode_config(path, accept=False, opts=None):
             sr["entities"] = _audit_raw(raw, all_names)
             sr["server_findings"] += _incomplete_findings(raw)
             key = s.get("drift_key", s["label"])
-            state, ch = live.eval_drift(baseline, key, raw, accept)
+            state, ch = live.eval_drift(baseline, key, raw, accept,
+                                        legacy_keys=s.get("legacy_drift_keys"))
             finding = drift_finding(state, key)
             if finding:
                 sr["server_findings"].append(finding)
             changed = changed or ch
         results.append(sr)
 
+    results += refused_results
     add_shadowing(results)
     if changed:
         live.save_baseline(baseline)

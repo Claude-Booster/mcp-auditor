@@ -399,7 +399,8 @@ def _with_deadline(fn, deadline):
     def run():
         try:
             box["value"] = fn()
-        except (OSError, RuntimeError, ValueError, RecursionError) as e:
+            box["done"] = True
+        except Exception as e:  # noqa: BLE001 - every failure must reach the caller, never read as a result
             box["error"] = e
 
     worker = threading.Thread(target=run, daemon=True)
@@ -408,8 +409,14 @@ def _with_deadline(fn, deadline):
     if worker.is_alive():
         raise TimeoutError("timed out contacting the server (overall deadline)")
     if "error" in box:
-        raise box["error"]
-    return box.get("value")
+        err = box["error"]
+        if isinstance(err, (OSError, RuntimeError, ValueError, RecursionError)):
+            raise err
+        # fail closed: an unexpected failure is an unreachable server, never an empty result
+        raise RuntimeError(f"unexpected {type(err).__name__} while contacting the server: {err}"[:200]) from err
+    if not box.get("done"):
+        raise RuntimeError("the request ended without a result")
+    return box["value"]
 
 
 def fetch_http(url, timeout=DEFAULT_TIMEOUT):
@@ -538,21 +545,34 @@ def canonical_hash(raw):
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def eval_drift(baseline, key, raw, accept):
+def eval_drift(baseline, key, raw, accept, legacy_keys=()):
     """Return (state, baseline_changed); state is one of
-    'accepted', 'recorded', 'drift', 'unchanged'."""
+    'accepted', 'recorded', 'drift', 'unchanged'.
+
+    legacy_keys: older spellings of this server's key (the unresolved config path).
+    When KEY has no entry yet, the first legacy entry found is migrated under KEY
+    (keeping its OLD hash as the reference), so a change made before an upgrade is
+    still flagged instead of silently re-recorded."""
     h = canonical_hash(raw)
     servers = baseline.setdefault("servers", {})
-    entry = servers.get(key)
     if accept:
         servers[key] = {"hash": h}
         return "accepted", True
+    entry = servers.get(key)
+    migrated = False
+    if not isinstance(entry, dict):
+        for old in legacy_keys or ():
+            old_entry = servers.get(old)
+            if isinstance(old_entry, dict) and "hash" in old_entry:
+                entry = servers[key] = {"hash": old_entry["hash"]}
+                migrated = True
+                break
     if not isinstance(entry, dict):
         servers[key] = {"hash": h}
         return "recorded", True
     if entry.get("hash") != h:
-        return "drift", False
-    return "unchanged", False
+        return "drift", migrated
+    return "unchanged", migrated
 
 
 if __name__ == "__main__":

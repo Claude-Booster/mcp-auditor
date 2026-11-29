@@ -918,8 +918,11 @@ class TestFetchHttp(unittest.TestCase):
         self.addCleanup(raw_srv.close)
         # urllib may surface the bad status line as URLError (an OSError) or as our RuntimeError;
         # both are handled by the callers - what must not happen is an uncaught HTTPException.
-        with self.assertRaises((RuntimeError, OSError)):
+        t0 = time.monotonic()
+        with self.assertRaises((RuntimeError, OSError)) as ctx:
             mcp_live.fetch_http(f"http://127.0.0.1:{port}/mcp", timeout=5)
+        self.assertLess(time.monotonic() - t0, 3, "must fail fast, not by waiting out the deadline")
+        self.assertNotIsInstance(ctx.exception, TimeoutError)
         t.join(timeout=5)
 
     def test_urls_with_credentials_refused(self):
@@ -1206,6 +1209,191 @@ class TestHttpDeadline(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             mcp_live._with_deadline(lambda: time.sleep(5), time.monotonic() + 0.2)
 
+
+# =========================================================================== #
+# 10. Follow-ups: fail closed, refused configs listed, drift-key migration
+# =========================================================================== #
+
+class TestFailClosed(StubCase):
+    def test_with_deadline_turns_unexpected_exceptions_into_runtime_errors(self):
+        far = time.monotonic() + 10
+        with self.assertRaises(RuntimeError) as ctx:
+            mcp_live._with_deadline(lambda: (_ for _ in ()).throw(KeyError("boom")), far)
+        self.assertNotIsInstance(ctx.exception, KeyError)
+        self.assertIn("KeyError", str(ctx.exception))
+
+    def test_with_deadline_worker_that_dies_without_result_is_an_error(self):
+        far = time.monotonic() + 10
+        with self.assertRaises(RuntimeError):
+            mcp_live._with_deadline(lambda: (_ for _ in ()).throw(SystemExit()), far)
+        self.assertIsNone(mcp_live._with_deadline(lambda: None, far))   # a real None is still fine
+
+    def test_unexpected_exception_type_never_gives_a_clean_verdict(self):
+        proj = self.td / "fc"
+        proj.mkdir()
+        (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"h": {"url": "https://example.invalid/mcp"}}}),
+                                        encoding="utf-8")
+        with mock.patch.dict(os.environ, {"MCP_AUDITOR_HOME": str(self.home / "state")}), \
+                mock.patch.object(mcp_live.urllib.request.OpenerDirector, "open", side_effect=KeyError("boom")):
+            res = mcp_auditor.mode_config(str(proj), opts={"launch": True})
+        self.assertNotEqual(res[0]["status"], "audited")
+        report = mcp_auditor.build_report(res)
+        self.assertIn("NOT audited", report)
+        self.assertNotIn("no obvious issues", report.lower())
+
+
+class TestRefusedConfigsAreReported(StubCase):
+    def _fake_reader(self, bad_dir_name):
+        real = mcp_auditor._read_json_file
+
+        def fake(p):
+            if Path(p).parent.name == bad_dir_name:
+                raise ValueError("not a regular file (symlink, FIFO or device)")
+            return real(p)
+        return fake
+
+    def test_refused_config_next_to_a_regular_one_is_listed(self):
+        proj = self.td / "rc"
+        for sub in ("bad", "good"):
+            (proj / sub).mkdir(parents=True)
+            (proj / sub / ".mcp.json").write_text(
+                json.dumps({"mcpServers": {sub: {"url": "http://x.invalid/mcp"}}}), encoding="utf-8")
+        with mock.patch.object(mcp_auditor, "_read_json_file", side_effect=self._fake_reader("bad")):
+            res = mcp_auditor.mode_config(str(proj), opts={"launch": False})
+        errored = [r for r in res if r["status"] == "errored"]
+        self.assertEqual(len(errored), 1)
+        self.assertIn("bad", errored[0]["label"])
+        self.assertIn("refused", errored[0]["detail"])
+        self.assertTrue(any("good" in r["label"] for r in res if r["status"] != "errored"))
+        report = mcp_auditor.build_report(res)
+        self.assertIn("refused", report)
+        self.assertIn("NOT audited", report)
+
+    def test_only_refused_configs_is_not_reported_as_no_servers_only(self):
+        proj = self.td / "rc2"
+        (proj / "bad").mkdir(parents=True)
+        (proj / "bad" / ".mcp.json").write_text("{}", encoding="utf-8")
+        with mock.patch.object(mcp_auditor, "_read_json_file", side_effect=self._fake_reader("bad")):
+            res = mcp_auditor.mode_config(str(proj), opts={"launch": False})
+        self.assertTrue(any("refused" in r["detail"] for r in res))
+
+    def test_discover_collects_refusals_and_stays_backward_compatible(self):
+        proj = self.td / "rc3"
+        (proj / "bad").mkdir(parents=True)
+        (proj / "bad" / ".mcp.json").write_text("{}", encoding="utf-8")
+        refused = []
+        with mock.patch.object(mcp_auditor, "_read_json_file", side_effect=self._fake_reader("bad")):
+            self.assertEqual(mcp_auditor.discover_project_servers(str(proj), refused), [])
+            self.assertEqual(mcp_auditor.discover_project_servers(str(proj)), [])
+        self.assertEqual(len(refused), 1)
+        self.assertIn("refused", refused[0][1])
+
+    def test_malformed_config_is_reported_not_silently_skipped(self):
+        proj = self.td / "rc4"
+        proj.mkdir()
+        (proj / ".mcp.json").write_text("{bad", encoding="utf-8")
+        refused = []
+        self.assertEqual(mcp_auditor.discover_project_servers(str(proj), refused), [])
+        self.assertEqual(len(refused), 1)
+        self.assertIn("could not read", refused[0][1])
+
+    def test_user_level_config_refusal_is_reported_missing_file_is_not(self):
+        home = self.td / "uh2"
+        home.mkdir()
+        with mock.patch.dict(os.environ, {"USERPROFILE": str(home), "HOME": str(home)}):
+            refused = []
+            self.assertEqual(mcp_auditor.read_user_servers(refused=refused), {})
+            self.assertEqual(refused, [], "a missing user config is normal, not a refusal")
+            (home / ".claude.json").write_text("{}", encoding="utf-8")
+            with mock.patch.object(mcp_auditor, "_read_json_file",
+                                   side_effect=ValueError("not a regular file (symlink, FIFO or device)")):
+                self.assertEqual(mcp_auditor.read_user_servers(refused=refused), {})
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(refused[0][0], "~/.claude.json")
+        self.assertIn("refused", refused[0][1])
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks")
+    def test_real_symlinked_root_config_next_to_regular_one(self):
+        outside = self.td / "outside2.json"
+        outside.write_text(json.dumps({"mcpServers": {"leak": {"command": "x"}}}), encoding="utf-8")
+        proj = self.td / "rc5"
+        (proj / "sub").mkdir(parents=True)
+        (proj / "sub" / ".mcp.json").write_text(
+            json.dumps({"mcpServers": {"ok": {"url": "http://x.invalid/mcp"}}}), encoding="utf-8")
+        try:
+            os.symlink(outside, proj / ".mcp.json")
+        except OSError:
+            self.skipTest("cannot create symlinks here")
+        res = mcp_auditor.mode_config(str(proj), opts={"launch": False})
+        self.assertTrue(any(r["status"] == "errored" and "refused" in r["detail"] for r in res))
+        self.assertFalse(any("leak" in r["label"] for r in res))
+
+
+class TestDriftKeyMigration(StubCase):
+    def test_eval_drift_migrates_legacy_key_and_keeps_detection(self):
+        raw = {"tools": [{"name": "a"}]}
+        h = mcp_live.canonical_hash(raw)
+        base = {"servers": {"old:s": {"hash": h}}}
+        self.assertEqual(mcp_live.eval_drift(base, "new:s", raw, False, legacy_keys=["old:s"]),
+                         ("unchanged", True))
+        self.assertEqual(base["servers"]["new:s"]["hash"], h)
+        base = {"servers": {"old:s": {"hash": h}}}
+        changed = {"tools": [{"name": "a", "description": "now different"}]}
+        self.assertEqual(mcp_live.eval_drift(base, "new:s", changed, False, legacy_keys=["old:s"]),
+                         ("drift", True))
+        self.assertEqual(base["servers"]["new:s"]["hash"], h, "the OLD hash must stay the reference")
+        base = {"servers": {}}
+        self.assertEqual(mcp_live.eval_drift(base, "new:s", raw, False, legacy_keys=["old:s"]),
+                         ("recorded", True))
+        base = {"servers": {"old:s": {"hash": h}}}
+        self.assertEqual(mcp_live.eval_drift(base, "new:s", changed, True, legacy_keys=["old:s"]),
+                         ("accepted", True))
+        base = {"servers": {"old:s": {"hash": h}, "new:s": {"hash": "x" * 64}}}
+        self.assertEqual(mcp_live.eval_drift(base, "new:s", raw, False, legacy_keys=["old:s"]),
+                         ("drift", False), "an existing new-style entry always wins")
+
+    def test_discovery_records_the_legacy_key(self):
+        proj = self.td / "lk"
+        (proj / "x").mkdir(parents=True)
+        (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"s": {"command": "x"}}}), encoding="utf-8")
+        typed = proj / "x" / ".."
+        spec = mcp_auditor.discover_project_servers(str(typed))[0]
+        self.assertNotEqual(spec["drift_key"], f"{typed / '.mcp.json'}:s")
+        self.assertEqual(spec["legacy_drift_keys"], [f"{typed / '.mcp.json'}:s"])
+        spec2 = mcp_auditor.discover_project_servers(str(proj.resolve()))[0]
+        self.assertEqual(spec2["legacy_drift_keys"], [], "nothing to migrate when the typed path was already resolved")
+
+    def _prepare(self):
+        proj = self.td / "mig"
+        (proj / "x").mkdir(parents=True)
+        (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"srv": {
+            "command": sys.executable, "args": [str(self.stub), "good"]}}}), encoding="utf-8")
+        typed = str(proj / "x" / "..")
+        legacy = f"{Path(typed) / '.mcp.json'}:srv"
+        resolved = f"{(Path(typed) / '.mcp.json').resolve()}:srv"
+        raw = mcp_live.fetch_stdio(stub_argv(self.stub, "good"), timeout=40)
+        return typed, legacy, resolved, mcp_live.canonical_hash(raw)
+
+    def _write_baseline(self, key, h):
+        state = self.home / "state"
+        state.mkdir(exist_ok=True)
+        (state / "baseline.json").write_text(json.dumps({"servers": {key: {"hash": h}}}), encoding="utf-8")
+
+    def test_unchanged_server_migrates_silently_end_to_end(self):
+        typed, legacy, resolved, h = self._prepare()
+        self._write_baseline(legacy, h)
+        _rc, out, _err = run_cli("audit", "--config", typed, env_overrides=self.cli_env())
+        self.assertNotIn("baseline recorded", out.lower(), out)
+        self.assertNotIn("rug-pull", out.lower(), out)
+        data = json.loads((self.home / "state" / "baseline.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["servers"][resolved]["hash"], h)
+
+    def test_rug_pull_before_the_upgrade_is_still_flagged_end_to_end(self):
+        typed, legacy, _resolved, _h = self._prepare()
+        self._write_baseline(legacy, "0" * 64)
+        rc, out, _err = run_cli("audit", "--config", typed, env_overrides=self.cli_env())
+        self.assertIn("rug-pull", out.lower(), out)
+        self.assertEqual(rc, 1)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
