@@ -4,6 +4,7 @@ description: Audit MCP server tool descriptions for prompt-injection / "tool poi
 allowed-tools: Bash(python "$USERPROFILE/.claude/skills/mcp-auditor/scripts/mcp_auditor.py" audit --file:*), Bash(python "$USERPROFILE/.claude/skills/mcp-auditor/scripts/mcp_auditor.py" audit --config * --no-launch), Read
 disallowed-tools: WebFetch, WebSearch
 permissions: [network, env, file_write]
+license: MIT
 ---
 
 # MCP Tool-Description Auditor
