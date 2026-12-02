@@ -28,7 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (full history)
-        uses: actions/checkout@v4
+        # To bump: `gh api repos/actions/checkout/git/ref/tags/<tag> --jq .object.sha` (type must be "commit"), then replace the SHA and this version comment.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -95,7 +96,17 @@ jobs:
       # secret is still LIVE, separating real emergencies from noise. Scans the
       # tree so it does not depend on a base/head diff range.
       - name: TruffleHog verified-secret scan
-        uses: trufflesecurity/trufflehog@4dd8831c5f12599465d4d45c3c447b4018a34c85  # v3.97.9
+        # Pinned to the commit of release v3.100.1 (2026-11-23), not a moving branch/tag.
+        # To bump: `gh api repos/trufflesecurity/trufflehog/releases/latest --jq .tag_name`,
+        # then `gh api repos/trufflesecurity/trufflehog/git/ref/tags/<tag> --jq .object.sha`
+        # (type must be "commit"), and replace the SHA and this version comment.
+        # The action runs the Docker image "<image>:<version>", which defaults to :latest.
+        # Pin it to the same release, by digest: the version input is the image tag
+        # (no "v") plus "@sha256:<digest>" of ghcr.io/trufflesecurity/trufflehog:3.100.1
+        # (multi-arch index; same digest as :latest on 2026-11-30). Get the digest with
+        # `docker buildx imagetools inspect ghcr.io/trufflesecurity/trufflehog:<tag>`.
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           path: ./
+          version: 3.100.1@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452
           extra_args: --only-verified
