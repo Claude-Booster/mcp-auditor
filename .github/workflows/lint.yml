@@ -8,6 +8,7 @@ on:
 
 jobs:
   lint:
-    uses: fredman08/ci-workflows/.github/workflows/lint.yml@main
+    # Pinned to ci-workflows main as of 2026-12-01. To bump: `gh api repos/fredman08/ci-workflows/commits/main --jq .sha` and replace the SHA.
+    uses: fredman08/ci-workflows/.github/workflows/lint.yml@d514da31028a37d508085840aa1e96a8cae5b750 # main 2026-12-01
     with:
       soft-fail: true   # report-only by default; set false for a hard gate once the repo is clean
