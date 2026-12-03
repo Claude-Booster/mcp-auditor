@@ -1,133 +1,148 @@
-# SkillSpector baseline for mcp-auditor (accepted findings: tests, commit-guard scaffolding and the live module, whose
-# findings are inherent to starting/contacting the server being audited; see reasons).
-# The static engine, rules, docs and assets scan with no baseline; the live module does not (see PR).
+# SkillSpector baseline for mcp-auditor (accepted findings: tests, commit-guard scaffolding and the optional
+# live module, whose findings are inherent to starting/contacting the server being audited; see reasons).
+# Covers ONLY files outside the submitted skill set (SKILL.md, README.md, LICENSE, assets/*,
+# scripts/mcp_auditor.py, scripts/mcp_rules.json), which scan with 0 findings and no baseline.
+# Generated with SkillSpector 2.13.8 from a clean LF copy (`skillspector baseline <copy> --no-llm -o -`);
+# the scanner applies it only when scanner_version matches the running version, so regenerate on upgrade.
 # Evidence-bound: re-generate/re-review after changing the flagged code.
 # Use: skillspector scan . --baseline .skillspector-baseline.yaml
 version: 2
-scanner_version: 2.13.7
+scanner_version: 2.13.8
 rules: []
 fingerprints:
-- hash: sha256:a0759c5fbb61784d922cc39d11e24c95b3b45ba797da07e2bae3327443a6a6a6
+- hash: sha256:c23ad9a7092889f7f5fdf7cabccda0b7efa8c7c8b12bb5b2c68a92badeb664de
   rule_id: AST4
   file: scripts/mcp_live.py
   reason: The live module exists to start the MCP server the user chose to audit; started with an argv list, no shell, a minimal environment allow-list and a deadline, then always terminated (documented in the file header, README and SKILL.md)
-- hash: sha256:6a447bf6b2cfdc396fbde57e171bcbe9b1fccfbeb5053d26d446b8736d215296
+- hash: sha256:74a000000c11d8858f25e0dc6744842e5ddab56d71505d2ba361739c6fbf7d81
   rule_id: AST4
   file: scripts/mcp_live.py
   reason: The live module exists to start the MCP server the user chose to audit; started with an argv list, no shell, a minimal environment allow-list and a deadline, then always terminated (documented in the file header, README and SKILL.md)
-- hash: sha256:462485e2cc8c9f63d19a09a600f918bc72f5afffa1f47d336213a2e4a1976f85
+- hash: sha256:4783d7cecbf74b3cb0b447157b8cf1e9371067f0d2401c401239635acd972c30
   rule_id: AST4
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:76fcee9b44136d684549bd999d3297e23431cfd4a25f1812c659710c67130f59
+- hash: sha256:4ec5816a41e9aee1cb76b18cdee64dd42b57efac03f1b460554e00e4e1e8c1ca
   rule_id: TT2
   file: scripts/mcp_live.py
-  reason: Live module writes only the auditor's own rug-pull baseline (temp file in its own folder, then atomic replace, owner-only); documented in the file header, README and SKILL.md
-- hash: sha256:e40c4cee88020c4a5de98c36715a09a28429aaea7518a57a446f4c06c9372483
+  reason: 'Data flow into subprocess is the live module''s purpose: the argv of the server the user named (and, for taskkill, that child''s own PID) goes to Popen/run as an argv list with shell=False after the executable is resolved; documented in the file header, README and SKILL.md'
+- hash: sha256:edbbd3910d58577251316a56a0952de9cf8d6726a8885a22245f5180a2b5a44e
   rule_id: TT2
   file: scripts/mcp_live.py
-  reason: Live module writes only the auditor's own rug-pull baseline (temp file in its own folder, then atomic replace, owner-only); documented in the file header, README and SKILL.md
-- hash: sha256:48f14379dd4f8d300b5526dea409427c0ee7eae19010c1d059d63ecfa3468d95
+  reason: 'Data flow into subprocess is the live module''s purpose: the argv of the server the user named (and, for taskkill, that child''s own PID) goes to Popen/run as an argv list with shell=False after the executable is resolved; documented in the file header, README and SKILL.md'
+- hash: sha256:5308ea8778a1afc9f33c38142a7bb35fb8cd25608e5558aebc8da8e5d4ad37b8
+  rule_id: LP1
+  file: scripts/mcp_live.py
+  reason: 'Optional live module, outside the submitted skill files: its env (PATH to resolve the executable, named allow-listed variables for the started server, MCP_AUDITOR_HOME), file_write (own rug-pull baseline) and network (the http server the user names) are stated in SKILL.md prose and deliberately not pre-approved in allowed-tools; SKILL.md has no permissions list because the static engine it ships uses none of these (a list there is over-declared, LP4, when the live module is absent)'
+- hash: sha256:507a62db98317aa350734d4ffa6e4bdd0ceb39c4191e9c8a089255d03ef6d813
+  rule_id: LP1
+  file: scripts/mcp_live.py
+  reason: 'Optional live module, outside the submitted skill files: its env (PATH to resolve the executable, named allow-listed variables for the started server, MCP_AUDITOR_HOME), file_write (own rug-pull baseline) and network (the http server the user names) are stated in SKILL.md prose and deliberately not pre-approved in allowed-tools; SKILL.md has no permissions list because the static engine it ships uses none of these (a list there is over-declared, LP4, when the live module is absent)'
+- hash: sha256:89e310ba6ed3212c59e4a304ce0cc5018c7429e764ac2a33ba659cd55bd8e8cc
+  rule_id: LP1
+  file: scripts/mcp_live.py
+  reason: 'Optional live module, outside the submitted skill files: its env (PATH to resolve the executable, named allow-listed variables for the started server, MCP_AUDITOR_HOME), file_write (own rug-pull baseline) and network (the http server the user names) are stated in SKILL.md prose and deliberately not pre-approved in allowed-tools; SKILL.md has no permissions list because the static engine it ships uses none of these (a list there is over-declared, LP4, when the live module is absent)'
+- hash: sha256:4f41891c89fb42666f61366797ee85c403e473fdf4d3d76acf92bc51cdbb582c
   rule_id: AS2
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:d5043f25e7a95e8cb583a6810a3b0d737e181122c311a697064b3e51816ff409
+- hash: sha256:3845dbe4d895e80489fed4f53a7ab7b8db2854cecd5bd2e658d3ad3d219669a7
   rule_id: AS2
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:063e76d11216ad64e7661337e7a165d07cf3606f2b638bbc47ca697ccc0a2b0b
+- hash: sha256:ae814e4dee3e285621894c9e23e7cc75bb27713857f9e55d5fc1e85be242762a
   rule_id: AS2
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:e1f971bfe38c534f6bbd1afa29613c9e480a5b97bc6a861575cf951126f1f6f8
+- hash: sha256:4e4f18f25580c770edd21a63f976ad8d23bb0dd39ce05a50df2d591f290511a2
   rule_id: E2
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:ba301eb68b296a036e1865f5c09fffeccfd994721c5bce587c9237b067f56f2f
+- hash: sha256:ada00aac281d1f5b9b180e0a697d7ebf82f6b4a845cdb0b6febffdf76fa309c8
   rule_id: PE3
   file: .githooks/pre-commit
   reason: 'Comment text only: explains that the secret scanner catches dotenv-style secrets; no credential file is read'
-- hash: sha256:01744dd5d6dc8ed3e4b059c18ac1bb573bdcaee8af480672df36a7d750da4364
+- hash: sha256:3d8f38b2fcc0d50bfeca6ebba5d526750facfce8909b20a019e738d0b437dcc3
   rule_id: PE3
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:c7fa94dfc7f90f34ae7c986e78413d2aa4fd368c26cbf5f7d84fed813e0b4476
+- hash: sha256:c9600dd91ff54bc3acf0cd2414ed0aa3024225b5c6fcb3d4e361533afd95257e
   rule_id: PE3
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:42a40d8f8ddbe7c69e69a3322b4165152090e11c3ac25d8dc55b7745e1b44d89
+- hash: sha256:0da250d8076364d509d665a2befde8307e65800cd4c9ff79650269ef2505de46
   rule_id: PE3
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:a59cd8aea12dd3161312f85945e3185191a9f5839b9a3443757555d87e19e54b
+- hash: sha256:ca567c50584265cf95188562b588cbf2b8163df55ca916132f557dfb5e073434
   rule_id: PE3
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:52597bbf7301b5461edfbd13df849f7342ebce8e6776889c00ed5fd09c02f92d
+- hash: sha256:962182b02134f5699098e0931e9ea860e8a8421439d6fdcd43318a581b424759
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:f3470edb875f6dcc84f93538c5637845b5af8eb9ef165c4af48724d09544d34a
+- hash: sha256:ed9823721503d2e172c6a21b691686c51540a7502f0847b7ff244b78009c9115
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:6996bf29c87fd1732bf971208bd5ef63a859d8691f09e5f8982367c01558f740
+- hash: sha256:66bcfc64b57e3f5a353bbbaf40bf44da5d8a0928e598985616937357c78093ad
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:8e784e77330a1116aead6ea5c6917815838c1334a186c442894ec4034b6f5d38
+- hash: sha256:3a24479a176a393670990c48ada892df9c32a0b68d733df23bcdd75dfe2112e6
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:7aa1d71bcedf367b115b3f37299c52fa2118d9d411ce675f3785b67ba07e8a77
+- hash: sha256:7eb8335d61e78e037dd321082a3b59b1edcfaec4a1be81a515c887f85d5746cf
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:79a614655290b856cc5c7756a2e8bf1570decfea910e425cd284fe68e6415529
+- hash: sha256:20f77046243dc6ffe6ef65182a98ed6ad396aacf045d5add93f7c7d03ccd17f0
   rule_id: P1
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:2480ac2a5b6ba38fe7930fdc2971fbd432035fa4b83a80e237b2b8ec6873ed26
+- hash: sha256:9afa136798af02a911090cf0f41bd8711cb26ab4f4b0e798588e06da9b666a1c
   rule_id: SC9
   file: .githooks/commit-msg
   reason: Plain-text commit-guard script in the .githooks/ folder (git core.hooksPath convention); readable shell/PowerShell, no network or obfuscation, reviewed
-- hash: sha256:17987d05b7bb3bd6f2df88bcb5c0f0cb6b29a84cd2f67330ef92a5e61b14f25a
+- hash: sha256:5adbff0f65425305f82fd82f326b2e5bbdf5e065b1246cae1a5b7b53321ea98f
   rule_id: SC9
   file: .githooks/pre-commit
   reason: Plain-text commit-guard script in the .githooks/ folder (git core.hooksPath convention); readable shell/PowerShell, no network or obfuscation, reviewed
-- hash: sha256:8c953750f05dc412b5f7ecb62db4cc4956aba8358a7bb6728f4b30e2af86efc6
+- hash: sha256:d8fe6f6026d4e1a0bae631d9586b8893aebad15c1efca816fd7f402c6b6aeef3
   rule_id: SC9
   file: .githooks/pre-push
   reason: Plain-text commit-guard script in the .githooks/ folder (git core.hooksPath convention); readable shell/PowerShell, no network or obfuscation, reviewed
-- hash: sha256:2e146ce49977c601fc07d4b3b60ced4026a1d89f26f1dedb164815195ae8e410
+- hash: sha256:01d347ba41e10289886406f4d269f69de393c27e6695578588defbd5bfcfeac2
   rule_id: SC9
   file: .githooks/setup-hooks.ps1
   reason: Plain-text commit-guard script in the .githooks/ folder (git core.hooksPath convention); readable shell/PowerShell, no network or obfuscation, reviewed
-- hash: sha256:30ea3c21809775a737ba614534ee3a7511cdf5d4ee36b303505fe2bcae8e857c
+- hash: sha256:eb211353c9806f305ea4f69497e3fabce5d4a8739376264787ab455a8d51fba0
   rule_id: SC9
   file: .githooks/setup-hooks.sh
   reason: Plain-text commit-guard script in the .githooks/ folder (git core.hooksPath convention); readable shell/PowerShell, no network or obfuscation, reviewed
-- hash: sha256:8701191a01b1edb34f151362152b05228bb6d2b186df56520767e17993ded5a9
+- hash: sha256:195f5b13c8c361d8398c16e2fd4cc167e030d35d2eecb4773645cbb47e33be48
   rule_id: SC9
   file: .githooks/tag
   reason: Plain-text commit-guard script in the .githooks/ folder (git core.hooksPath convention); readable shell/PowerShell, no network or obfuscation, reviewed
-- hash: sha256:cb15ab24466f3ad6c84b1044e2c1479ff23d6cb4fb959b8bf1662fa64e567a49
+- hash: sha256:8d9c4864ac95af95ea0d435a03af60c0a00e684803b5ce0dbc4523ba2aaea568
   rule_id: SC9
   file: .githooks/test-hooks.sh
   reason: Plain-text commit-guard script in the .githooks/ folder (git core.hooksPath convention); readable shell/PowerShell, no network or obfuscation, reviewed
-- hash: sha256:6be03fd0b2e3125d78cd05e4aeeafd012bf8be5ce189a3df2ae0670a3edcb301
+- hash: sha256:34ffd12bef2ab9f197a5970b3bf0161bf3414b359b7159822c4db7a5834b63d4
   rule_id: TM2
   file: .githooks/test-hooks.sh
   reason: Test-harness helper that deletes its own temporary fixture inside a throwaway repo; not chained tool abuse
-- hash: sha256:fa12a63dfb413c4ea53c7d7e21c36981cc42c07804158e0517e57a1ad6a81497
+- hash: sha256:5f657d48275a080cf1fe4093193fc7f7452b79292cce8c7d12b0442068d72039
   rule_id: TM1
   file: .github/workflows/verify.yml
   reason: 'Comment text only: explains why CI re-runs the scan (a local hook bypass cannot skip it); the workflow does not bypass anything'
-- hash: sha256:d07676b0c2eb2b5281e5a12c932b3d1f12a508c0439ba7bccdadd5c4c029925e
+- hash: sha256:b6e68adba37ac9725660ba7a5ff099417fb660f666ebf10700eb0de830e39460
   rule_id: YR4
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'
-- hash: sha256:998f7c460a07e326a0d9e37052a568c2033c88c0825ec92dfc34711439ceea4a
+- hash: sha256:87ee08c91c98bc42d47bf0b8fad6655350f28393364f01baa086fe34e5615cf8
   rule_id: YR4
   file: scripts/test_mcp_auditor.py
   reason: 'Test harness: spawns the CLI and local stub servers and carries intentionally malicious-looking fixtures to exercise detection; not part of the distributed skill'

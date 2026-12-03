@@ -3,7 +3,6 @@ name: mcp-auditor
 description: Audit MCP server tool descriptions for prompt-injection / "tool poisoning" — the attack where a server hides model-directed instructions in a tool's name, description, or parameter metadata (which loads into the model's context at session init), not in its code. Use when the user adds or evaluates an MCP server, or asks "is this MCP server safe", "scan MCP tools", "check for tool poisoning", or "audit tool descriptions".
 allowed-tools: Bash(python "$USERPROFILE/.claude/skills/mcp-auditor/scripts/mcp_auditor.py" audit --file:*), Bash(python "$USERPROFILE/.claude/skills/mcp-auditor/scripts/mcp_auditor.py" audit --config * --no-launch), Read
 disallowed-tools: WebFetch, WebSearch
-permissions: [network, env, file_write]
 license: MIT
 ---
 
@@ -11,7 +10,7 @@ license: MIT
 
 Tool poisoning hides prompt-injection in MCP tool **metadata** (name / description / parameter descriptions), which a client loads into the model's context when it lists or fetches the tool — **a different surface than code review or config-guard.** config-guard checks the repo-shipped MCP *config* (what command a server launches); this checks the *tool descriptions* a server actually serves.
 
-**Declared capabilities (`permissions` above), stated plainly:** the static engine only reads files. The live module `scripts/mcp_live.py` (part of this skill) **starts the MCP server the user names as a child process running with the user's rights** (and, for http servers, opens a network connection to the URL the user names), passes it only a small allow-listed set of environment variables, and **writes the rug-pull baseline file** in the auditor's own folder. These live capabilities run only for `--stdio` or a launching `--config` and are not pre-approved in `allowed-tools`.
+**Capabilities, stated plainly:** the static engine (`scripts/mcp_auditor.py` with `scripts/mcp_rules.json`) only reads files: it starts no process, opens no network connection and writes nothing. The optional live module `scripts/mcp_live.py` (part of this skill when installed; without it the live modes report that they are unavailable) **starts the MCP server the user names as a child process running with the user's rights** (and, for http servers, opens a network connection to the URL the user names), passes it only an allow-listed set of environment variables plus any the user names (`--pass-env`) or the config entry sets (`--use-config-env`), and **writes the rug-pull baseline file** in the auditor's data folder (`~/.claude/mcp-auditor`, or `MCP_AUDITOR_HOME`). These live capabilities run only for `--stdio` or a launching `--config` and are not pre-approved in `allowed-tools`.
 
 Tool (bundled inside this skill; rule data in `scripts/mcp_rules.json`, live module `scripts/mcp_live.py`):
 `python "$USERPROFILE/.claude/skills/mcp-auditor/scripts/mcp_auditor.py" <command>`
