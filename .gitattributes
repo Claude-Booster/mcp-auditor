@@ -1,2 +1,6 @@
 * text=auto eol=lf
 *.ps1 text eol=lf
+.githooks/ export-ignore
+.github/ export-ignore
+.gitignore export-ignore
+CLAUDE.md export-ignore
