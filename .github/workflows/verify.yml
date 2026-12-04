@@ -36,53 +36,83 @@ jobs:
       - name: Scan for restricted identifiers
         env:
           BLOCKED_PATTERNS: ${{ secrets.BLOCKED_PATTERNS }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        # Fail CLOSED: any git/grep error stops the step with exit 1. Each git call
+        # writes to a file first and is checked; grep exit 1 means "no match", while
+        # exit 2 (error) fails. Process substitution and `if cmd | grep` were removed
+        # because they hide a failing git command and make the step pass.
         run: |
           set -euo pipefail
+          die() { echo "::error::$*"; exit 1; }
+
           if [ -z "${BLOCKED_PATTERNS:-}" ]; then
-            echo "::error::BLOCKED_PATTERNS secret is not set. Re-run setup-commit-guard.ps1."
-            exit 1
+            die "BLOCKED_PATTERNS secret is not set. Re-run setup-commit-guard.ps1."
           fi
+          rc=0; grep -qiE -- "$BLOCKED_PATTERNS" /dev/null || rc=$?
+          [ "$rc" -le 1 ] || die "BLOCKED_PATTERNS is not a valid extended regex."
 
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-            head="${{ github.event.pull_request.head.sha }}"
+          if [ "${EVENT_NAME:-}" = "pull_request" ]; then
+            base="${PR_BASE:-}"; head="${PR_HEAD:-}"
           else
-            base="${{ github.event.before }}"
-            head="${{ github.sha }}"
+            base="${PUSH_BEFORE:-}"; head="${PUSH_SHA:-}"
+          fi
+          [ -n "$head" ] && git cat-file -e "$head^{commit}" 2>/dev/null \
+            || die "head commit '$head' is not available."
+
+          # A push that creates the branch has an all-zero "before": scan the whole
+          # history (diff from the empty tree, log of every commit). Any other missing
+          # base (unfetched, shallow, invalid) is an error, never a silent pass.
+          if [ "${EVENT_NAME:-}" != "pull_request" ] && [[ "$base" =~ ^0+$ ]]; then
+            base="$(git hash-object -t tree --stdin < /dev/null)" || die "cannot compute the empty tree."
+            log_range=("$head")
+          elif [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            log_range=("$base..$head")
+          else
+            die "base commit '$base' is not available (unfetched, shallow or invalid); refusing to pass unscanned."
           fi
 
-          # First push / unknown base → diff against the repo root commit.
-          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            base="$(git rev-list --max-parents=0 HEAD | tail -1)"
-          fi
-
+          tmp="$(mktemp -d)"
           fail=0
 
           # 1) Added lines in changed files. The hook sources ARE scanned; only the
           #    pattern-definition files are excluded (they hold pattern text), matching
           #    the local hooks. Scanning the workflow itself too (no self-exclusion).
-          # NUL-delimited so paths with spaces survive intact (git -z also
-          # disables quotePath). Process substitution keeps the loop in THIS
-          # shell so `fail=1` persists — a pipe would run the loop in a
-          # subshell and silently lose the flag.
+          # NUL-delimited so any path survives (git -z also disables quotePath);
+          # --diff-filter=d leaves out only deleted files (they add no lines), and
+          # the per-file diff uses --literal-pathspecs so a name with * [ or a
+          # leading : is not read as pathspec magic.
+          git diff -z --name-only --diff-filter=d "$base" "$head" -- . \
+            ':(exclude).githooks/.blocked' \
+            ':(exclude).githooks/.blocked.example' > "$tmp/files.z" \
+            || die "git diff --name-only failed for $base..$head."
           while IFS= read -r -d '' f; do
-            [ -f "$f" ] || continue
-            if git diff "$base" "$head" -- "$f" \
-                 | grep -E '^\+[^+]' \
-                 | grep -qiE "$BLOCKED_PATTERNS"; then
-              echo "::error file=$f::restricted identifier found in added lines"
-              fail=1
-            fi
-          done < <(git diff -z --name-only "$base" "$head" -- . \
-                    ':(exclude).githooks/.blocked' \
-                    ':(exclude).githooks/.blocked.example')
+            git --literal-pathspecs diff "$base" "$head" -- "$f" > "$tmp/file.diff" \
+              || die "git diff failed for '$f'."
+            # Added lines are the '+' lines after the first hunk header, so content
+            # that itself starts with '+' is scanned too.
+            awk '/^@@/ { h = 1; next } h && /^\+/' "$tmp/file.diff" > "$tmp/added" \
+              || die "awk failed for '$f'."
+            rc=0; grep -qiE -- "$BLOCKED_PATTERNS" "$tmp/added" || rc=$?
+            case "$rc" in
+              0) echo "::error file=$f::restricted identifier found in added lines"; fail=1 ;;
+              1) ;;
+              *) die "grep failed (exit $rc) on '$f'." ;;
+            esac
+          done < "$tmp/files.z"
 
           # 2) Commit author/committer identity across the range.
-          if git log --format='%an %ae|%cn %ce' "$base..$head" \
-               | grep -qiE "$BLOCKED_PATTERNS"; then
-            echo "::error::a commit author/committer identity matches a restricted pattern"
-            fail=1
-          fi
+          git log --format='%an %ae|%cn %ce' "${log_range[@]}" > "$tmp/idents" \
+            || die "git log failed for ${log_range[*]}."
+          rc=0; grep -qiE -- "$BLOCKED_PATTERNS" "$tmp/idents" || rc=$?
+          case "$rc" in
+            0) echo "::error::a commit author/committer identity matches a restricted pattern"; fail=1 ;;
+            1) ;;
+            *) die "grep failed (exit $rc) on the commit identities." ;;
+          esac
 
           if [ "$fail" -ne 0 ]; then
             echo "Verification failed — restricted content present. See annotations above."
