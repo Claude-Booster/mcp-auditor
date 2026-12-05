@@ -92,17 +92,31 @@ jobs:
           # written to a file (never the log) and grep -a/-q prints nothing, so no
           # matched bytes or pattern text reach the log.
           git diff -z --name-only --diff-filter=d "$base" "$head" -- . > "$tmp/files.z"             || die "git diff --name-only failed for $base..$head."
+          n=0
           while IFS= read -r -d '' f; do
+            n=$((n + 1))
             case "$f" in .githooks/.blocked|.githooks/.blocked.example) continue ;; esac
-            git --literal-pathspecs diff --text --no-textconv --no-ext-diff "$base" "$head" -- "$f" > "$tmp/file.diff"               || die "git diff failed for '$f'."
+            # A file name is user-controlled: it can carry a restricted word and, with
+            # a newline or "::", forge workflow commands. It is therefore never printed;
+            # messages use the file's position in the list ("changed file #N") only.
+            # 1a) The path itself (a clean-content file can still be named after an
+            #     identifier). Mirrors step 5a of the local pre-commit hook.
+            rc=0; printf '%s' "$f" | grep -qiaE -- "$BLOCKED_PATTERNS" || rc=$?
+            case "$rc" in
+              0) echo "::error::restricted identifier found in the name of changed file #$n"; fail=1 ;;
+              1) ;;
+              *) die "grep failed (exit $rc) on the name of changed file #$n." ;;
+            esac
+            # 1b) The added lines.
+            git --literal-pathspecs diff --text --no-textconv --no-ext-diff "$base" "$head" -- "$f" > "$tmp/file.diff"               || die "git diff failed for changed file #$n."
             # Added lines are the '+' lines after the first hunk header, so content
             # that itself starts with '+' is scanned too.
-            LC_ALL=C sed -n '/^@@/,$ { /^+/p; }' "$tmp/file.diff" > "$tmp/added"               || die "sed failed for '$f'."
+            LC_ALL=C sed -n '/^@@/,$ { /^+/p; }' "$tmp/file.diff" > "$tmp/added"               || die "sed failed for changed file #$n."
             rc=0; grep -qiaE -- "$BLOCKED_PATTERNS" "$tmp/added" || rc=$?
             case "$rc" in
-              0) echo "::error file=$f::restricted identifier found in added lines"; fail=1 ;;
+              0) echo "::error::restricted identifier found in the added lines of changed file #$n"; fail=1 ;;
               1) ;;
-              *) die "grep failed (exit $rc) on '$f'." ;;
+              *) die "grep failed (exit $rc) on the added lines of changed file #$n." ;;
             esac
           done < "$tmp/files.z"
 
