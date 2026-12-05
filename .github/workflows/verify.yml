@@ -79,24 +79,26 @@ jobs:
           fail=0
 
           # 1) Added lines in changed files. The hook sources ARE scanned; only the
-          #    pattern-definition files are excluded (they hold pattern text), matching
-          #    the local hooks. Scanning the workflow itself too (no self-exclusion).
+          #    two pattern-definition files (exact paths) are skipped, matching the
+          #    local hooks. They are skipped by name in the loop, not by a git
+          #    pathspec exclude, because an exclude also matches a directory of that
+          #    name and would hide every file beneath it.
           # NUL-delimited so any path survives (git -z also disables quotePath);
-          # --diff-filter=d leaves out only deleted files (they add no lines), and
-          # the per-file diff uses --literal-pathspecs so a name with * [ or a
-          # leading : is not read as pathspec magic.
-          git diff -z --name-only --diff-filter=d "$base" "$head" -- . \
-            ':(exclude).githooks/.blocked' \
-            ':(exclude).githooks/.blocked.example' > "$tmp/files.z" \
-            || die "git diff --name-only failed for $base..$head."
+          # --diff-filter=d leaves out only deleted files (they add no lines). The
+          # per-file diff uses --literal-pathspecs so a name with * [ or a leading :
+          # is not read as pathspec magic, and --text --no-textconv --no-ext-diff so
+          # binary files, .gitattributes "-diff"/"binary" and textconv/diff drivers
+          # cannot turn the diff into a bare "Binary files differ" line. The diff is
+          # written to a file (never the log) and grep -a/-q prints nothing, so no
+          # matched bytes or pattern text reach the log.
+          git diff -z --name-only --diff-filter=d "$base" "$head" -- . > "$tmp/files.z"             || die "git diff --name-only failed for $base..$head."
           while IFS= read -r -d '' f; do
-            git --literal-pathspecs diff "$base" "$head" -- "$f" > "$tmp/file.diff" \
-              || die "git diff failed for '$f'."
+            case "$f" in .githooks/.blocked|.githooks/.blocked.example) continue ;; esac
+            git --literal-pathspecs diff --text --no-textconv --no-ext-diff "$base" "$head" -- "$f" > "$tmp/file.diff"               || die "git diff failed for '$f'."
             # Added lines are the '+' lines after the first hunk header, so content
             # that itself starts with '+' is scanned too.
-            awk '/^@@/ { h = 1; next } h && /^\+/' "$tmp/file.diff" > "$tmp/added" \
-              || die "awk failed for '$f'."
-            rc=0; grep -qiE -- "$BLOCKED_PATTERNS" "$tmp/added" || rc=$?
+            LC_ALL=C sed -n '/^@@/,$ { /^+/p; }' "$tmp/file.diff" > "$tmp/added"               || die "sed failed for '$f'."
+            rc=0; grep -qiaE -- "$BLOCKED_PATTERNS" "$tmp/added" || rc=$?
             case "$rc" in
               0) echo "::error file=$f::restricted identifier found in added lines"; fail=1 ;;
               1) ;;
