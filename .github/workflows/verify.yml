@@ -1,11 +1,11 @@
-# Server-side verification — mirrors the local .githooks/pre-commit blocked-word scan.
+# Server-side verification - mirrors the local .githooks/pre-commit blocked-word scan.
 # Deployed automatically by ~/.claude/scripts/setup-commit-guard.ps1
 #
 # WHY: a local `git commit --no-verify` bypasses the client-side hook. This job
 # re-runs the same restricted-identifier scan on the server, so a protected
 # branch cannot accept content that the local hook would have blocked.
 #
-# The blocked patterns are NEVER committed — they are personal/company identifiers.
+# The blocked patterns are NEVER committed - they are personal/company identifiers.
 # They are read at runtime from the repo secret BLOCKED_PATTERNS (an ERE alternation),
 # exactly the way the local hook reads its gitignored .blocked file.
 
@@ -73,7 +73,8 @@ jobs:
           # history (diff from the empty tree, log of every commit). Any other missing
           # base (unfetched, shallow, invalid) is an error, never a silent pass.
           if [ "${EVENT_NAME:-}" != "pull_request" ] && [[ "$base" =~ ^0+$ ]]; then
-            base="$(git hash-object -t tree --stdin < /dev/null)" || die "cannot compute the empty tree."
+            base="$(git hash-object -t tree --stdin < /dev/null 2>/dev/null)" \
+              || die "cannot compute the empty tree."
             log_range=("$head")
           elif [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
             log_range=("$base..$head")
@@ -86,6 +87,74 @@ jobs:
 
           tmp="$(mktemp -d)"
           fail=0
+
+          # Helpers. None of them prints a file name, matched text or tool stderr.
+          # gmatch FILE WHAT: 0 = a restricted identifier is in FILE, 1 = none, anything
+          # else (grep error, e.g. a bad pattern) dies. grep -a so binary and UTF-8 or
+          # invalid bytes are read as text.
+          gmatch() {
+            local r=0
+            grep -qiaE -- "$BLOCKED_PATTERNS" "$1" 2>/dev/null || r=$?
+            [ "$r" -le 1 ] || die "grep failed (exit $r) on $2."
+            return "$r"
+          }
+          # winjoin DELIM FILE: joins every 6 consecutive lines of FILE with DELIM, at
+          # offset 0 and again at offset 3. Any run of up to 3 line breaks (4 pieces) then falls
+          # inside at least one joined line (a bounded window, not the whole file).
+          winjoin() {
+            paste -d "$1" - - - - - - < "$2" || return 1
+            tail -n +4 "$2" | paste -d "$1" - - - - - -
+          }
+          # utf16_kind FILE: prints bom | le | be | none. bom = starts with FF FE or FE FF.
+          # le/be (no BOM) = at least half of the byte pairs in the first 8 KiB are
+          # "nonzero,00" (le) or "00,nonzero" (be) and the other pattern is rare. Ordinary
+          # text and normal binaries never look like this; UTF-16 ASCII-range text always does.
+          utf16_kind() {
+            head -c 8192 "$1" | od -An -v -tx1 -w2 | awk '
+              NR == 1 && (($1 == "ff" && $2 == "fe") || ($1 == "fe" && $2 == "ff")) { bom = 1 }
+              NF == 2 { p++; if ($2 == "00" && $1 != "00") l++; else if ($1 == "00" && $2 != "00") b++ }
+              END {
+                if (bom) print "bom"
+                else if (p > 0 && l * 2 >= p && b * 10 <= l) print "le"
+                else if (p > 0 && b * 2 >= p && l * 10 <= b) print "be"
+                else print "none"
+              }'
+          }
+          # scan_diff DIFF N NOTE: scans the added lines of the unified diff in DIFF for
+          # changed file #N. NOTE is a fixed suffix for the messages (never data).
+          #  (a) the added lines as they are, one line at a time;
+          #  (b) the added lines joined across line breaks (see the split-word notes in
+          #      the header comment of this step): windows of 6 consecutive added lines,
+          #      in three forms - leading/trailing blanks trimmed and joined with nothing
+          #      (catches "ab" + newline + "cd"), the same with one trailing backslash or
+          #      hyphen dropped per line (catches "ab-" / "ab\" continuations), and joined
+          #      with one space (catches a phrase wrapped across lines). A context or
+          #      removed line, or a hunk boundary, ends a run, so unrelated lines are never
+          #      joined. Everything goes through files; nothing is echoed.
+          scan_diff() {
+            local d="$1" k="$2" note="${3:-}"
+            # Added lines are the '+' lines after the first hunk header, so content
+            # that itself starts with '+' is scanned too.
+            LC_ALL=C sed -n '/^@@/,$ { /^+/p; }' "$d" > "$tmp/added" 2>/dev/null \
+              || die "sed failed for changed file #$k."
+            if gmatch "$tmp/added" "the added lines of changed file #$k"; then
+              echo "::error::restricted identifier found in the added lines of changed file #$k$note"
+              fail=1
+              return 0
+            fi
+            LC_ALL=C sed -n '/^@@/,$ { /^+/{ s/^+//; p; d; }; s/.*/\x01/; p; }' "$d" 2>/dev/null \
+              | LC_ALL=C sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' 2>/dev/null \
+              > "$tmp/s2" \
+              || die "sed failed for changed file #$k."
+            LC_ALL=C sed -e 's/[\-]$//' -e 's/[[:space:]]*$//' "$tmp/s2" > "$tmp/s1" 2>/dev/null \
+              || die "sed failed for changed file #$k."
+            { winjoin '' "$tmp/s1"; winjoin '' "$tmp/s2"; winjoin ' ' "$tmp/s2"; } > "$tmp/win" 2>/dev/null \
+              || die "joining the added lines failed for changed file #$k."
+            if gmatch "$tmp/win" "the joined added lines of changed file #$k"; then
+              echo "::error::restricted identifier found in the added lines of changed file #$k$note (text joined across line breaks)"
+              fail=1
+            fi
+          }
 
           # 1) Added lines in changed files. The hook sources ARE scanned; only the
           #    two pattern-definition files (exact paths) are skipped, matching the
@@ -100,6 +169,27 @@ jobs:
           # cannot turn the diff into a bare "Binary files differ" line. The diff is
           # written to a file (never the log) and grep -a/-q prints nothing, so no
           # matched bytes or pattern text reach the log.
+          #
+          # What the scan covers beyond the plain per-line check:
+          #  - Split words: a restricted word broken by line breaks is found when the
+          #    pieces sit on consecutive ADDED lines of one hunk (up to 4 pieces, 3 line
+          #    breaks, always; a longer split only by chance of alignment), joined with
+          #    nothing, with a trailing backslash or hyphen dropped, or with a space.
+          #    NOT covered: pieces separated by an unchanged/removed line or a hunk
+          #    boundary, more than 3 line breaks (not reliably), text between the pieces
+          #    (comment markers, quotes, "+" concatenation), and encodings such as base64.
+          #    A pattern can also match across a join by chance (rare false positive).
+          #  - UTF-16: a file whose head blob starts with a BOM (FF FE / FE FF) or
+          #    looks BOM-less UTF-16 (see utf16_kind) is decoded strictly with python3
+          #    and the decoded text is diffed against the decoded base and scanned the
+          #    same way. If python3 is missing or the decode fails, the step fails
+          #    (fail closed). NOT covered: UTF-32 and other encodings.
+          #  - Submodules: a gitlink (an added or changed submodule pointer, mode
+          #    160000) cannot be inspected from here - the submodule commit is not in
+          #    this checkout. Any added or changed gitlink FAILS the step with the
+          #    message "changed submodule entry #N". The submodule path and the
+          #    .gitmodules file are still scanned as an ordinary name and file. Removing
+          #    a submodule is not flagged. There is deliberately no allow-list.
           git diff -z --name-only --diff-filter=d "$base" "$head" -- . > "$tmp/files.z" 2>/dev/null \
             || die "git diff --name-only failed for $base..$head."
           n=0
@@ -110,26 +200,61 @@ jobs:
             # a newline or "::", forge workflow commands. It is therefore never printed;
             # messages use the file's position in the list ("changed file #N") only.
             # 1a) The path itself (a clean-content file can still be named after an
-            #     identifier). Mirrors step 5a of the local pre-commit hook.
+            #     identifier). Mirrors step 5a of the local pre-commit hook. A name can
+            #     hold a newline, so it is also checked with newlines turned into a
+            #     space and with newlines removed.
             printf '%s' "$f" > "$tmp/name" || die "cannot write the name of changed file #$n."
-            rc=0; grep -qiaE -- "$BLOCKED_PATTERNS" "$tmp/name" 2>/dev/null || rc=$?
-            case "$rc" in
-              0) echo "::error::restricted identifier found in the name of changed file #$n"; fail=1 ;;
-              1) ;;
-              *) die "grep failed (exit $rc) on the name of changed file #$n." ;;
-            esac
+            if gmatch "$tmp/name" "the name of changed file #$n"; then
+              echo "::error::restricted identifier found in the name of changed file #$n"
+              fail=1
+            else
+              tr '\n\r' '  ' < "$tmp/name" > "$tmp/name.sp" 2>/dev/null || die "cannot read the name of changed file #$n."
+              tr -d '\n\r' < "$tmp/name" > "$tmp/name.nj" 2>/dev/null || die "cannot read the name of changed file #$n."
+              if gmatch "$tmp/name.sp" "the name of changed file #$n" \
+                 || gmatch "$tmp/name.nj" "the name of changed file #$n"; then
+                echo "::error::restricted identifier found in the name of changed file #$n (name joined across a line break)"
+                fail=1
+              fi
+            fi
             # 1b) The added lines.
             git --literal-pathspecs diff --text --no-textconv --no-ext-diff "$base" "$head" -- "$f" > "$tmp/file.diff" 2>/dev/null \
               || die "git diff failed for changed file #$n."
-            # Added lines are the '+' lines after the first hunk header, so content
-            # that itself starts with '+' is scanned too.
-            LC_ALL=C sed -n '/^@@/,$ { /^+/p; }' "$tmp/file.diff" > "$tmp/added" 2>/dev/null \
-              || die "sed failed for changed file #$n."
-            rc=0; grep -qiaE -- "$BLOCKED_PATTERNS" "$tmp/added" 2>/dev/null || rc=$?
-            case "$rc" in
-              0) echo "::error::restricted identifier found in the added lines of changed file #$n"; fail=1 ;;
-              1) ;;
-              *) die "grep failed (exit $rc) on the added lines of changed file #$n." ;;
+            scan_diff "$tmp/file.diff" "$n" ""
+            # 1c) What the entry is: a submodule pointer cannot be scanned (fail), a
+            #     UTF-16 blob is decoded and scanned as text.
+            #     The mode is read from the tree (a gitlink's commit is not in this
+            #     repo, so cat-file cannot be used on it); 160000 = gitlink.
+            git --literal-pathspecs ls-tree "$head" -- "$f" > "$tmp/ls" 2>/dev/null \
+              || die "cannot read the type of changed file #$n."
+            mode=""; read -r mode _ < "$tmp/ls" || true
+            [ -n "$mode" ] || die "cannot read the type of changed file #$n."
+            if [ "$mode" = "160000" ]; then
+              echo "::error::changed submodule entry #$n: submodule contents cannot be scanned, refusing to pass"
+              fail=1
+              continue
+            fi
+            git cat-file blob "$head:$f" > "$tmp/head.blob" 2>/dev/null || die "cannot read changed file #$n."
+            u16="$(utf16_kind "$tmp/head.blob" 2>/dev/null)" || die "cannot inspect the encoding of changed file #$n."
+            case "$u16" in
+              none) ;;
+              bom|le|be)
+                command -v python3 > /dev/null 2>&1 || die "python3 is not available; cannot decode UTF-16 changed file #$n."
+                case "$u16" in bom) codec=utf-16 ;; le) codec=utf-16-le ;; *) codec=utf-16-be ;; esac
+                dec='import sys; sys.stdout.buffer.write(open(sys.argv[2], "rb").read().decode(sys.argv[1]).encode("utf-8"))'
+                python3 -c "$dec" "$codec" "$tmp/head.blob" > "$tmp/head.txt" 2>/dev/null \
+                  || die "changed file #$n looks like UTF-16 but could not be decoded."
+                # The base side only decides which lines count as added: if it is missing
+                # or cannot be decoded it is treated as empty, so more is scanned, never less.
+                : > "$tmp/base.txt"
+                if git cat-file -e "$base:$f" 2>/dev/null; then
+                  git cat-file blob "$base:$f" > "$tmp/base.blob" 2>/dev/null || die "cannot read the base of changed file #$n."
+                  python3 -c "$dec" "$codec" "$tmp/base.blob" > "$tmp/base.txt" 2>/dev/null || : > "$tmp/base.txt"
+                fi
+                rc=0; LC_ALL=C diff -a -u "$tmp/base.txt" "$tmp/head.txt" > "$tmp/u16.diff" 2>/dev/null || rc=$?
+                [ "$rc" -le 1 ] || die "diff failed for the decoded text of changed file #$n."
+                scan_diff "$tmp/u16.diff" "$n" " (decoded from UTF-16)"
+                ;;
+              *) die "unexpected encoding check result for changed file #$n." ;;
             esac
           done < "$tmp/files.z"
 
@@ -144,14 +269,14 @@ jobs:
           esac
 
           if [ "$fail" -ne 0 ]; then
-            echo "Verification failed — restricted content present. See annotations above."
+            echo "Verification failed - restricted content present. See annotations above."
             exit 1
           fi
           echo "No restricted identifiers found."
 
       # Server-side secret scanning. gitleaks runs LOCALLY in pre-commit; here we
       # use TruffleHog (free for organizations, unlike gitleaks-action which needs
-      # a paid org license) with verification — it confirms whether a detected
+      # a paid org license) with verification - it confirms whether a detected
       # secret is still LIVE, separating real emergencies from noise. Scans the
       # tree so it does not depend on a base/head diff range.
       - name: TruffleHog verified-secret scan
