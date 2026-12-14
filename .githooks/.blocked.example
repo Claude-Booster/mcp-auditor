@@ -1,4 +1,4 @@
-# Restricted-identifier block list — one grep BRE pattern per line.
+# Restricted-identifier block list — one grep ERE pattern per line.
 # Copy this file to .githooks/.blocked and replace the labels with real values.
 # .blocked is gitignored and never pushed; these hooks reveal nothing on their own.
 #
@@ -10,7 +10,7 @@
 #   BLOCKED_ORG_DOMAIN    e.g. employer\.com
 #
 # Notes:
-#   - Escape regex metacharacters: '.' -> '\.'
+#   - Extended regex (ERE): escape metacharacters, e.g. '.' -> '\.'; '|' alternation is built from the lines, so write one pattern per line.
 #   - Matching is case-insensitive (grep -i).
 #   - A bare org token (e.g. YourEmployer) already matches its domain substring.
 #   - Patterns are grep ERE (the hooks and CI both match with `grep -iE`).
@@ -22,7 +22,7 @@ BLOCKED_ORG_DOMAIN
 
 # Ready-to-use default (keep as-is, not a placeholder): Windows 8.3 short-path
 # forms. The filesystem derives these from long names (e.g. a long user-profile
-# dir becomes C:\Users\LONGNA~1), so a short path can leak an identity that the
+# folder name is shortened to LONGNA~1), so a short path can leak an identity that the
 # long-form patterns above never see. Anchored to \Users\ to avoid matching
 # unrelated 8.3 names like PROGRA~1 (Program Files).
 [Uu]sers\\[A-Za-z0-9]+~[0-9]

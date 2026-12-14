@@ -12,7 +12,7 @@
 # the range. Content that was added then removed within the range is not caught
 # here — rewrite history to purge that.
 #
-# Real patterns live in .githooks/.blocked (gitignored); absent => skip.
+# Real patterns live in .githooks/.blocked (gitignored); absent => skip (unless commitguard.strict).
 #
 # Activate with: git config core.hooksPath .githooks
 
@@ -20,8 +20,68 @@ BLOCKED_FILE="$(git rev-parse --show-toplevel 2>/dev/null)/.githooks/.blocked"
 
 # BLOCKED_NAME_1 BLOCKED_NAME_2 BLOCKED_EMAIL BLOCKED_ORG BLOCKED_ORG_DOMAIN
 
-[ -f "$BLOCKED_FILE" ] || exit 0
+ZERO="0000000000000000000000000000000000000000"
+FAILED=0
 
+# stdin: <local-ref> <local-sha> <remote-ref> <remote-sha>. Read once: it is scanned twice
+# (the .blocked check below must run even when .blocked is absent or empty).
+REFS="$(cat)"
+
+# The real pattern file must NEVER leave this machine: block when the pushed tip tree
+# contains it, or any pushed commit adds/modifies it (a later deletion does not undo the
+# leak, so the range is checked too; a pure removal commit is allowed).
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -z "$local_sha" ] && continue
+    [ "$local_sha" = "$ZERO" ] && continue
+    # Annotated tag: peel to the commit it points at so a tag cannot hide a tracked .blocked.
+    # A pushed object that does not peel to a commit (a tag of a tree or blob, or an unreadable
+    # object) cannot be checked, so fail closed.
+    tip="$(git rev-parse --verify -q "${local_sha}^{commit}" 2>/dev/null)"
+    if [ -z "$tip" ]; then
+        echo "[pre-push] BLOCKED: pushed object $local_sha does not point at a commit (tag of a tree/blob?); it cannot be checked for .githooks/.blocked." >&2
+        FAILED=1
+        continue
+    fi
+    if [ "$remote_sha" = "$ZERO" ]; then rng="$tip"; else rng="${remote_sha}..${tip}"; fi
+    if [ -n "$(git ls-tree -r --name-only "$tip" -- .githooks/.blocked 2>/dev/null)" ] \
+       || [ -n "$(git log --diff-filter=AM --name-only --format= "$rng" -- .githooks/.blocked 2>/dev/null)" ]; then
+        echo "[pre-push] BLOCKED: .githooks/.blocked is tracked or was committed in the pushed range (tip $tip)." >&2
+        echo "  It holds the real patterns. Remove it from history before pushing (git rm --cached; rewrite the commits)." >&2
+        FAILED=1
+    fi
+done <<EOF
+$REFS
+EOF
+
+# Opt-in fail-closed mode: git config commitguard.strict (repo-local overrides global).
+# Parsed with git's boolean rules (true/yes/on/1 => on; false/no/off/0 => off; unset =>
+# off = the default fail-open behaviour). An unparsable value fails CLOSED (strict on).
+# When on, a missing / unreadable / pattern-less / invalid .blocked BLOCKS instead of
+# skipping the identifier check. Pattern contents are never printed.
+_strict=0
+_sv="$(git config --bool --get commitguard.strict 2>/dev/null)"; _src=$?
+case "$_src:$_sv" in 0:true) _strict=1 ;; 0:*|1:*) ;; *) _strict=1 ;; esac
+_strict_fail() {
+    echo "[pre-push] BLOCKED (commitguard.strict): .githooks/.blocked is $1, so the identifier check cannot run." >&2
+    echo "  Fix: run setup-commit-guard.ps1 for this repo, or copy the master list: cp ~/.claude/.blocked .githooks/.blocked" >&2
+    echo "  This is the intended fail-closed gate, not a bypass: restore the file and retry." >&2
+    exit 1
+}
+# Strict only: a fresh linked worktree has no copy of the gitignored .blocked, so use
+# the main worktree's copy rather than block every new worktree. Default (strict off)
+# behaviour is unchanged: a missing file still skips the check.
+if [ "$_strict" -eq 1 ] && [ ! -f "$BLOCKED_FILE" ]; then
+    _gcd="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    if [ -n "$_gcd" ] && [ -f "$_gcd/../.githooks/.blocked" ]; then
+        BLOCKED_FILE="$_gcd/../.githooks/.blocked"
+    fi
+fi
+
+if [ ! -f "$BLOCKED_FILE" ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "missing"
+    exit $FAILED
+fi
+[ "$_strict" -eq 1 ] && [ ! -r "$BLOCKED_FILE" ] && _strict_fail "unreadable"
 FORBIDDEN=""
 while IFS= read -r line; do
     line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -35,18 +95,19 @@ while IFS= read -r line; do
     fi
 done < "$BLOCKED_FILE"
 
-[ -z "$FORBIDDEN" ] && exit 0
+if [ -z "$FORBIDDEN" ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "empty (no patterns)"
+    exit $FAILED
+fi
 
 printf '' | grep -qE "$FORBIDDEN" 2>/dev/null
 if [ "$?" -ge 2 ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "invalid (a pattern is not valid grep ERE)"
     echo "[pre-push] WARNING: .githooks/.blocked has an invalid pattern — check skipped." >&2
-    exit 0
+    exit $FAILED
 fi
 
-ZERO="0000000000000000000000000000000000000000"
-FAILED=0
-
-# stdin: <local-ref> <local-sha> <remote-ref> <remote-sha>
+# stdin (already captured in $REFS): <local-ref> <local-sha> <remote-ref> <remote-sha>
 while read -r local_ref local_sha remote_ref remote_sha; do
     [ "$local_sha" = "$ZERO" ] && continue  # deletes
 
@@ -54,8 +115,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     # into the remote even when every commit and file is clean.
     ref_name=$(printf '%s' "$remote_ref" | sed 's|^refs/[^/]*/||')
     if printf '%s' "$ref_name" | grep -iqE "$FORBIDDEN"; then
-        echo "[pre-push] BLOCKED: pushed ref name contains a restricted identifier." >&2
-        printf '  Ref: %s\n' "$remote_ref" >&2
+        echo "[pre-push] BLOCKED: the remote ref name pushed for $local_sha contains a restricted identifier (name not shown)." >&2
         echo "  Rename the branch/tag with a clean name, then retry." >&2
         FAILED=1
     fi
@@ -65,14 +125,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     if [ "$obj_type" = "tag" ]; then
         raw_tag=$(git cat-file tag "$local_sha" 2>/dev/null)
         if printf '%s' "$raw_tag" | grep -iqE "$FORBIDDEN"; then
-            echo "[pre-push] BLOCKED: annotated tag contains a restricted identifier." >&2
-            printf '  Tag ref: %s\n' "$remote_ref" >&2
-            tag_name=$(printf '%s' "$remote_ref" | sed 's|refs/tags/||')
+            echo "[pre-push] BLOCKED: annotated tag object $local_sha contains a restricted identifier." >&2
             echo "  Delete and recreate with a clean identity:" >&2
-            printf '    git tag -d %s\n' "$tag_name" >&2
+            printf '    git tag -d <tag>\n' >&2
             printf '    git config user.name  "Developer"\n' >&2
             printf '    git config user.email "you@users.noreply.github.com"\n' >&2
-            printf '    git tag -a %s -m "message"\n' "$tag_name" >&2
+            printf '    git tag -a <tag> -m "message"\n' >&2
             FAILED=1
         fi
         continue
@@ -84,12 +142,13 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         commit_range="${remote_sha}..${local_sha}"
     fi
 
-    # Identity (author/committer) across the pushed range.
+    # Identity (author/committer) across the pushed range. Only the sha of each hit is
+    # printed, never the matched identity.
     bad=$(git log --format="%H  author: %an <%ae>  committer: %cn <%ce>" \
             "$commit_range" 2>/dev/null | grep -iE "$FORBIDDEN")
     if [ -n "$bad" ]; then
         echo "[pre-push] BLOCKED: pushed commits contain a restricted identifier in author/committer identity:" >&2
-        printf '%s\n' "$bad" | while IFS= read -r entry; do printf '  %s\n' "$entry" >&2; done
+        printf '%s\n' "$bad" | sed 's/ .*//; s/^/  commit /' >&2
         echo "  Rewrite history with a clean identity, then retry." >&2
         FAILED=1
     fi
@@ -104,10 +163,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     # File content of the pushed TIP tree. The hook's own sources are scanned;
     # only the two pattern-definition files are excluded (they hold pattern text).
     if git grep -iqE "$FORBIDDEN" "$local_sha" -- ':!.githooks/.blocked' ':!.githooks/.blocked.example' 2>/dev/null; then
-        echo "[pre-push] BLOCKED: pushed file content contains a restricted identifier (tip $local_ref)." >&2
+        echo "[pre-push] BLOCKED: pushed file content contains a restricted identifier (tip $local_sha)." >&2
         echo "  Find it: git grep -inE '<pattern>' $local_sha -- ':!.githooks/.blocked' ':!.githooks/.blocked.example'" >&2
         FAILED=1
     fi
-done
+done <<EOF
+$REFS
+EOF
 
 exit $FAILED

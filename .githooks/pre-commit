@@ -19,14 +19,51 @@
 
 BLOCKED_FILE="$(git rev-parse --show-toplevel 2>/dev/null)/.githooks/.blocked"
 
+# Opt-in fail-closed mode: git config commitguard.strict (repo-local overrides global).
+# Parsed with git's boolean rules (true/yes/on/1 => on; false/no/off/0 => off; unset =>
+# off = the default fail-open behaviour). An unparsable value fails CLOSED (strict on).
+# When on, a missing / unreadable / pattern-less / invalid .blocked BLOCKS instead of
+# skipping the identifier check. Pattern contents are never printed.
+_strict=0
+_sv="$(git config --bool --get commitguard.strict 2>/dev/null)"; _src=$?
+case "$_src:$_sv" in 0:true) _strict=1 ;; 0:*|1:*) ;; *) _strict=1 ;; esac
+_strict_fail() {
+    echo "[pre-commit] BLOCKED (commitguard.strict): .githooks/.blocked is $1, so the identifier check cannot run." >&2
+    echo "  Fix: run setup-commit-guard.ps1 for this repo, or copy the master list: cp ~/.claude/.blocked .githooks/.blocked" >&2
+    echo "  This is the intended fail-closed gate, not a bypass: restore the file and retry." >&2
+    exit 1
+}
+# Strict only: a fresh linked worktree has no copy of the gitignored .blocked, so use
+# the main worktree's copy rather than block every new worktree. Default (strict off)
+# behaviour is unchanged: a missing file still skips the check.
+if [ "$_strict" -eq 1 ] && [ ! -f "$BLOCKED_FILE" ]; then
+    _gcd="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    if [ -n "$_gcd" ] && [ -f "$_gcd/../.githooks/.blocked" ]; then
+        BLOCKED_FILE="$_gcd/../.githooks/.blocked"
+    fi
+fi
+
 # BLOCKED_NAME_1 BLOCKED_NAME_2 BLOCKED_EMAIL BLOCKED_ORG BLOCKED_ORG_DOMAIN
 # (opaque labels only — the real values are read from .blocked at runtime)
 
+# 0. The real pattern file must NEVER be committed (it holds the identifiers themselves).
+# It is exempt from the content scan below, so a staged/tracked copy would sail through
+# unscanned. Runs before every early exit so it holds even when .blocked is absent/empty.
+# Blocks when it is staged as added/modified, or is already tracked and stays in the index
+# (a staged deletion, `git rm --cached`, is the fix and is allowed).
+if git diff --cached --name-only --diff-filter=ACMRT 2>/dev/null | grep -qxF '.githooks/.blocked' \
+   || [ -n "$(git ls-files --cached -- .githooks/.blocked 2>/dev/null)" ]; then
+    echo "[pre-commit] BLOCKED: .githooks/.blocked is staged or tracked - it holds the real restricted patterns." >&2
+    echo "  Fix: git rm --cached .githooks/.blocked   (it must stay gitignored)" >&2
+    exit 1
+fi
 if [ ! -f "$BLOCKED_FILE" ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "missing"
     echo "[pre-commit] WARNING: .githooks/.blocked not found — identifier check skipped."
     echo "  Copy .githooks/.blocked.example to .githooks/.blocked and fill in your patterns."
     exit 0
 fi
+[ "$_strict" -eq 1 ] && [ ! -r "$BLOCKED_FILE" ] && _strict_fail "unreadable"
 
 # Build an ERE alternation from non-empty, non-comment lines.
 FORBIDDEN=""
@@ -42,13 +79,17 @@ while IFS= read -r line; do
     fi
 done < "$BLOCKED_FILE"
 
-[ -z "$FORBIDDEN" ] && exit 0
+if [ -z "$FORBIDDEN" ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "empty (no patterns)"
+    exit 0
+fi
 
 # Guard against a malformed pattern in .blocked: a bad ERE makes grep exit >=2,
 # which every `if grep` below would misread as "no match" -> silent false negative.
 # Detect it once and skip loudly rather than pass a leak through unnoticed.
 printf '' | grep -qE "$FORBIDDEN" 2>/dev/null
 if [ "$?" -ge 2 ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "invalid (a pattern is not valid grep ERE)"
     echo "[pre-commit] WARNING: .githooks/.blocked has an invalid pattern — check skipped." >&2
     echo "  Fix the pattern (grep ERE syntax) so the guard can run." >&2
     exit 0
@@ -97,14 +138,17 @@ while IFS= read -r file; do
         .githooks/.blocked|.githooks/.blocked.example) continue ;;
     esac
     # 5a. The path itself — a filename can carry an identifier even when the
-    #     file's content is clean, so scan the staged path too.
+    #     file's content is clean, so scan the staged path too. A matching name is
+    #     never printed: only its staged blob sha (find it: git ls-files -s | grep <sha>).
+    _shown="$file"
     if printf '%s' "$file" | grep -iqE "$FORBIDDEN"; then
-        printf '[pre-commit] BLOCKED (filename): %s\n' "$file" >&2
+        _shown="staged blob $(git rev-parse -q --verify ":$file" 2>/dev/null || echo '<unknown sha>')"
+        printf '[pre-commit] BLOCKED (filename): the path of %s contains a restricted identifier.\n' "$_shown" >&2
         FAIL=1
     fi
     # 5b. File content.
     if git show ":$file" 2>/dev/null | grep -iqE "$FORBIDDEN"; then
-        printf '[pre-commit] BLOCKED (%s): staged content contains a restricted identifier.\n' "$file" >&2
+        printf '[pre-commit] BLOCKED (%s): staged content contains a restricted identifier.\n' "$_shown" >&2
         FAIL=1
     fi
 done <<EOF
@@ -116,14 +160,22 @@ EOF
 # FAIL-CLOSED: a scanner that is absent must BLOCK, not skip. A silent no-scan
 # manufactures false confidence (nobody reads stderr on a successful commit) — the
 # exact failure shape this guards against. Override explicitly if you must.
-# exit 1 => leak (block); exit >1 => scanner error (warn, do not block).
+# exit 1 => leak (block); exit >1 => scanner error (warn, do not block; with
+# commitguard.strict on it BLOCKS, since the scan did not run).
+# gitleaks 8.x also exits 1 when .gitleaks.toml cannot be parsed, so a broken config
+# blocks in both modes and is reported below as a detected secret.
 if command -v gitleaks >/dev/null 2>&1; then
     _gl_out=$(gitleaks git --staged --no-banner --redact 2>&1)
     _gl_rc=$?
     if [ "$_gl_rc" -eq 1 ]; then
-        echo "[pre-commit] BLOCKED: gitleaks detected a secret in staged changes." >&2
+        echo "[pre-commit] BLOCKED: gitleaks detected a secret in staged changes (or could not load .gitleaks.toml)." >&2
         printf '%s\n' "$_gl_out" | sed 's/^/    /' >&2
         echo "  Remove the secret, or allowlist it in .gitleaks.toml if it is a false positive." >&2
+        FAIL=1
+    elif [ "$_gl_rc" -gt 1 ] && [ "$_strict" -eq 1 ]; then
+        echo "[pre-commit] BLOCKED (commitguard.strict): gitleaks errored (exit $_gl_rc), so the secret scan did not run." >&2
+        printf '%s\n' "$_gl_out" | sed 's/^/    /' >&2
+        echo "  Fix the scanner error (check .gitleaks.toml and the gitleaks install), then retry." >&2
         FAIL=1
     elif [ "$_gl_rc" -gt 1 ]; then
         echo "[pre-commit] NOTE: gitleaks errored (exit $_gl_rc) — secret scan inconclusive." >&2
