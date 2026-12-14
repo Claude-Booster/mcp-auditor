@@ -12,7 +12,35 @@ BLOCKED_FILE="$(git rev-parse --show-toplevel 2>/dev/null)/.githooks/.blocked"
 
 # BLOCKED_NAME_1 BLOCKED_NAME_2 BLOCKED_EMAIL BLOCKED_ORG BLOCKED_ORG_DOMAIN
 
-[ -f "$BLOCKED_FILE" ] || exit 0
+# Opt-in fail-closed mode: git config commitguard.strict (repo-local overrides global).
+# Parsed with git's boolean rules (true/yes/on/1 => on; false/no/off/0 => off; unset =>
+# off = the default fail-open behaviour). An unparsable value fails CLOSED (strict on).
+# When on, a missing / unreadable / pattern-less / invalid .blocked BLOCKS instead of
+# skipping the identifier check. Pattern contents are never printed.
+_strict=0
+_sv="$(git config --bool --get commitguard.strict 2>/dev/null)"; _src=$?
+case "$_src:$_sv" in 0:true) _strict=1 ;; 0:*|1:*) ;; *) _strict=1 ;; esac
+_strict_fail() {
+    echo "[tag] BLOCKED (commitguard.strict): .githooks/.blocked is $1, so the identifier check cannot run." >&2
+    echo "  Fix: run setup-commit-guard.ps1 for this repo, or copy the master list: cp ~/.claude/.blocked .githooks/.blocked" >&2
+    echo "  This is the intended fail-closed gate, not a bypass: restore the file and retry." >&2
+    exit 1
+}
+# Strict only: a fresh linked worktree has no copy of the gitignored .blocked, so use
+# the main worktree's copy rather than block every new worktree. Default (strict off)
+# behaviour is unchanged: a missing file still skips the check.
+if [ "$_strict" -eq 1 ] && [ ! -f "$BLOCKED_FILE" ]; then
+    _gcd="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    if [ -n "$_gcd" ] && [ -f "$_gcd/../.githooks/.blocked" ]; then
+        BLOCKED_FILE="$_gcd/../.githooks/.blocked"
+    fi
+fi
+
+if [ ! -f "$BLOCKED_FILE" ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "missing"
+    exit 0
+fi
+[ "$_strict" -eq 1 ] && [ ! -r "$BLOCKED_FILE" ] && _strict_fail "unreadable"
 
 FORBIDDEN=""
 while IFS= read -r line; do
@@ -27,10 +55,14 @@ while IFS= read -r line; do
     fi
 done < "$BLOCKED_FILE"
 
-[ -z "$FORBIDDEN" ] && exit 0
+if [ -z "$FORBIDDEN" ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "empty (no patterns)"
+    exit 0
+fi
 
 printf '' | grep -qE "$FORBIDDEN" 2>/dev/null
 if [ "$?" -ge 2 ]; then
+    [ "$_strict" -eq 1 ] && _strict_fail "invalid (a pattern is not valid grep ERE)"
     echo "[tag] WARNING: .githooks/.blocked has an invalid pattern — check skipped." >&2
     exit 0
 fi

@@ -34,10 +34,11 @@ if (Test-Path $blocked) {
 git config alias.safetag '!sh .githooks/tag' 2>$null
 Write-Host "Alias 'git safetag <name>' installed (early tag-identity check)."
 
-# 4. Warn if the secret scanner is missing (pre-commit degrades to a warning).
+# 4. Warn if the secret scanner is missing (pre-commit is fail-closed: it BLOCKS commits without it).
 if (-not (Get-Command gitleaks -ErrorAction SilentlyContinue)) {
-    Write-Host 'NOTE: gitleaks not on PATH — secret scanning will be skipped by pre-commit.'
+    Write-Host 'WARNING: gitleaks not on PATH — pre-commit will BLOCK commits (fail-closed) until it is installed.'
     Write-Host '  Install: winget install Gitleaks.Gitleaks'
+    Write-Host '  (Override, not recommended: set ALLOW_NO_SCANNER=1 for one commit.)'
 }
 
 Write-Host 'Hooks active.'
