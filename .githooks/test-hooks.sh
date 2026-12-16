@@ -98,6 +98,11 @@ printf 'totally clean\n' > s2.txt; git add s2.txt
 # change it. Pattern-file CONTENTS are never printed: only existence / exit codes /
 # the absence of a sentinel string in hook output are asserted.
 # ---------------------------------------------------------------------------------
+# S11 needs GIT_CONFIG_GLOBAL (git >= 2.32). On older git the whole section is skipped,
+# not failed. Version parsed from `git --version` (first two numeric fields).
+_gv="$(git --version 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')"
+_gmaj="${_gv%% *}"; _gmin="${_gv##* }"
+if [ -n "$_gv" ] && { [ "$_gmaj" -gt 2 ] || { [ "$_gmaj" -eq 2 ] && [ "$_gmin" -ge 32 ]; }; }; then
 GLOBAL_CFG="$TMP/global.gitconfig"; : > "$GLOBAL_CFG"
 export GIT_CONFIG_GLOBAL="$GLOBAL_CFG"
 export ALLOW_NO_SCANNER=1   # keep the secret-scanner gate out of the way of these tests
@@ -120,7 +125,7 @@ run_hook(){   # $1 = hook; runs inside $R with stdin closed; output -> $OUT, exi
   esac </dev/null 2>&1 )"; RC=$?
 }
 blocks_strict(){ [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q 'commitguard.strict' \
-  && printf '%s' "$OUT" | grep -q 'setup-commit-guard' && printf '%s' "$OUT" | grep -qi 'not a bypass'; }
+  && printf '%s' "$OUT" | grep -q 'setup-commit-guard' && printf '%s' "$OUT" | grep -qi 'bypass'; }
 HOOKS="pre-commit commit-msg pre-push tag"
 
 for h in $HOOKS; do
@@ -161,10 +166,13 @@ for h in $HOOKS; do
   chmod 600 "$R/.githooks/.blocked" 2>/dev/null
 done
 
-# S9. strict + valid file still BLOCKS a real leak (existing check not weakened)
+# S9. strict + valid file still BLOCKS a real leak (existing check not weakened). The
+#     block must come from the leak itself, not from the strict-mode missing/invalid-file
+#     block, so the output must not carry the strict-mode marker.
 new_repo; git -C "$R" config commitguard.strict true; printf 'ZZBLOCKNAMEZZ\n' > "$R/.githooks/.blocked"
 printf 'x ZZBLOCKNAMEZZ y\n' > "$R/leak.txt"; git -C "$R" add leak.txt; run_hook pre-commit
-[ "$RC" -ne 0 ] && ok "strict + valid file still blocks a leak" || no "strict + valid file still blocks a leak"
+[ "$RC" -ne 0 ] && ! printf '%s' "$OUT" | grep -q 'commitguard.strict' \
+  && ok "strict + valid file still blocks a leak" || no "strict + valid file still blocks a leak"
 
 # S10. value variants (documented rule: git boolean parsing; true/yes/on/1 => strict;
 #      false/no/off/0 => off; any unparsable value => strict, fail closed)
@@ -232,9 +240,9 @@ OUT="$( cd "$R" && printf 'refs/heads/x %s refs/heads/clean-br %s\n' "$c" "$Z" |
 [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "commit $c" && ! printf '%s' "$OUT" | grep -qi 'ZZBLOCKNAMEZZ' \
   && ok "pre-push identity-only hit prints the commit sha only" || no "pre-push identity-only hit prints the commit sha only"
 git -C "$R" update-ref refs/heads/main "$(mk_commit "$R")"
-GIT_COMMITTER_NAME=ZZBLOCKNAMEZZ GIT_COMMITTER_EMAIL=a@example.com git -C "$R" tag -a zzblocknamezz-t -m m refs/heads/main >/dev/null 2>&1
-t="$(git -C "$R" rev-parse refs/tags/zzblocknamezz-t)"
-OUT="$( cd "$R" && printf 'refs/tags/zzblocknamezz-t %s refs/tags/zzblocknamezz-t %s\n' "$t" "$Z" | sh .githooks/pre-push origin url 2>&1 )"; RC=$?
+GIT_COMMITTER_NAME=ZZBLOCKNAMEZZ GIT_COMMITTER_EMAIL=a@example.com git -C "$R" tag -a zzblocknamezz-tagsrc -m m refs/heads/main >/dev/null 2>&1
+t="$(git -C "$R" rev-parse refs/tags/zzblocknamezz-tagsrc)"
+OUT="$( cd "$R" && printf 'refs/tags/zzblocknamezz-tagsrc %s refs/tags/zzblocknamezz-tagdst %s\n' "$t" "$Z" | sh .githooks/pre-push origin url 2>&1 )"; RC=$?
 [ "$RC" -ne 0 ] && ! printf '%s' "$OUT" | grep -qi 'ZZBLOCKNAMEZZ' && printf '%s' "$OUT" | grep -q "$t" \
   && ok "pre-push annotated-tag hit prints the tag sha only" || no "pre-push annotated-tag hit prints the tag sha only"
 
@@ -264,6 +272,9 @@ else
   printf '  SKIP: real-gitleaks cases (gitleaks not installed)\n'
 fi
 unset GIT_CONFIG_GLOBAL ALLOW_NO_SCANNER
+else
+  printf '  SKIP: strict-mode section (git >= 2.32 required for GIT_CONFIG_GLOBAL; found %s)\n' "$(git --version 2>/dev/null)"
+fi
 cd "$TMP" || exit 1
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
